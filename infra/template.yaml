@@ -1,0 +1,399 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Investree — S3 data lake, EventBridge Scheduler refresh, Lambda orchestration,
+  API Gateway endpoints, CloudWatch monitoring, IAM roles, and optional ECS
+  Fargate compute for heavier Python batch jobs.
+
+Parameters:
+  BucketName:
+    Type: String
+    Default: ""
+    Description: Optional globally-unique S3 bucket name. Leave empty to auto-generate.
+  ScheduleExpression:
+    Type: String
+    Default: "cron(30 12 ? * MON-FRI *)"
+    Description: EventBridge Scheduler expression (UTC). Default runs on weekdays after market close.
+  ModelHorizonDays:
+    Type: Number
+    Default: 5
+    MinValue: 1
+  Tickers:
+    Type: String
+    Default: "RELIANCE.NS,TCS.NS,INFY.NS,HDFCBANK.NS,ITC.NS,AAPL,MSFT,GOOGL"
+    Description: Comma-separated supported tickers.
+  EnableFargate:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Deploy the optional ECS Fargate cluster/task definition.
+  ContainerImage:
+    Type: String
+    Default: "public.ecr.aws/docker/library/python:3.12-slim"
+    Description: Container image for the optional Fargate batch task.
+  AlarmEmail:
+    Type: String
+    Default: ""
+    Description: Optional email address subscribed to the CloudWatch failure alarm.
+
+Conditions:
+  HasBucketName: !Not [!Equals [!Ref BucketName, ""]]
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
+  CreateFargate: !Equals [!Ref EnableFargate, "true"]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [x86_64]
+    MemorySize: 1024
+    Timeout: 900
+    Environment:
+      Variables:
+        USE_LOCAL_STORAGE: "false"
+        INVESTREE_S3_BUCKET: !Ref DataBucket
+        MODEL_HORIZON_DAYS: !Ref ModelHorizonDays
+        INVESTREE_TICKERS: !Ref Tickers
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Storage
+  # ---------------------------------------------------------------------------
+  DataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !If [HasBucketName, !Ref BucketName, !Ref "AWS::NoValue"]
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: abort-incomplete-multipart-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+
+  # ---------------------------------------------------------------------------
+  # IAM — least privilege per component
+  # ---------------------------------------------------------------------------
+  RefreshFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: investree-refresh-s3
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub "arn:aws:s3:::${DataBucket}/*"
+              - Effect: Allow
+                Action: [s3:ListBucket]
+                Resource: !Sub "arn:aws:s3:::${DataBucket}"
+        - PolicyName: investree-refresh-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/*:*"
+
+  ApiFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: investree-api-s3-read
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject]
+                Resource: !Sub "arn:aws:s3:::${DataBucket}/*"
+              - Effect: Allow
+                Action: [s3:ListBucket]
+                Resource: !Sub "arn:aws:s3:::${DataBucket}"
+        - PolicyName: investree-api-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/*:*"
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-refresh
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [lambda:InvokeFunction]
+                Resource: !GetAtt RefreshFunction.Arn
+
+  # ---------------------------------------------------------------------------
+  # Lambda — scheduled refresh + API Gateway proxy
+  # ---------------------------------------------------------------------------
+  RefreshFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: investree-refresh
+      CodeUri: ../backend/
+      Handler: investree.aws.lambda_handler.refresh_handler
+      Role: !GetAtt RefreshFunctionRole.Arn
+      Timeout: 900
+      MemorySize: 1024
+      Description: Refresh yfinance data, train if needed, and write predictions to S3.
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: investree-api
+      CodeUri: ../backend/
+      Handler: investree.aws.lambda_handler.api_handler
+      Role: !GetAtt ApiFunctionRole.Arn
+      Timeout: 30
+      MemorySize: 512
+      Description: Serve S3-stored predictions, model metadata, history, and analysis.
+      Events:
+        Proxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref InvestreeHttpApi
+            Path: /{proxy+}
+            Method: ANY
+        Root:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref InvestreeHttpApi
+            Path: /
+            Method: ANY
+
+  InvestreeHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: prod
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: ["GET", "POST", "OPTIONS"]
+        AllowHeaders: ["Content-Type", "X-Refresh-Token"]
+
+  # ---------------------------------------------------------------------------
+  # EventBridge Scheduler
+  # ---------------------------------------------------------------------------
+  RefreshSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: investree-market-refresh
+      Description: Weekday market-data refresh and prediction job.
+      ScheduleExpression: !Ref ScheduleExpression
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: !GetAtt RefreshFunction.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: '{"retrain": false}'
+
+  # ---------------------------------------------------------------------------
+  # CloudWatch — logs, metrics, alarms
+  # ---------------------------------------------------------------------------
+  RefreshLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${RefreshFunction}"
+      RetentionInDays: 14
+
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ApiFunction}"
+      RetentionInDays: 14
+
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: Investree alarms
+
+  AlarmEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlarmEmail
+    Properties:
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+      TopicArn: !Ref AlarmTopic
+
+  RefreshErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Investree scheduled refresh Lambda reported errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref RefreshFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  RefreshThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Investree scheduled refresh Lambda was throttled.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref RefreshFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  # ---------------------------------------------------------------------------
+  # Optional ECS Fargate compute for heavy training / batch inference
+  # ---------------------------------------------------------------------------
+  EcsCluster:
+    Type: AWS::ECS::Cluster
+    Condition: CreateFargate
+    Properties:
+      ClusterName: investree-engine
+
+  FargateLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateFargate
+    Properties:
+      LogGroupName: /ecs/investree-engine
+      RetentionInDays: 14
+
+  FargateExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: CreateFargate
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+
+  FargateTaskRole:
+    Type: AWS::IAM::Role
+    Condition: CreateFargate
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: investree-engine-s3
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub "arn:aws:s3:::${DataBucket}/*"
+              - Effect: Allow
+                Action: [s3:ListBucket]
+                Resource: !Sub "arn:aws:s3:::${DataBucket}"
+
+  FargateTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Condition: CreateFargate
+    Properties:
+      Family: investree-engine
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "1024"
+      Memory: "2048"
+      ExecutionRoleArn: !GetAtt FargateExecutionRole.Arn
+      TaskRoleArn: !GetAtt FargateTaskRole.Arn
+      ContainerDefinitions:
+        - Name: investree-engine
+          Image: !Ref ContainerImage
+          Essential: true
+          Command: ["python", "-m", "investree.jobs.refresh"]
+          Environment:
+            - Name: USE_LOCAL_STORAGE
+              Value: "false"
+            - Name: INVESTREE_S3_BUCKET
+              Value: !Ref DataBucket
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: MODEL_HORIZON_DAYS
+              Value: !Ref ModelHorizonDays
+            - Name: INVESTREE_TICKERS
+              Value: !Ref Tickers
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref FargateLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: investree
+
+Outputs:
+  DataBucketName:
+    Description: S3 bucket holding raw/processed data, models, and predictions.
+    Value: !Ref DataBucket
+  RefreshFunctionName:
+    Description: Scheduled refresh Lambda.
+    Value: !Ref RefreshFunction
+  ApiFunctionName:
+    Description: API Gateway-backed Lambda.
+    Value: !Ref ApiFunction
+  ApiUrl:
+    Description: Base URL for the AWS-backed data/prediction API.
+    Value: !Sub "https://${InvestreeHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}"
+  ScheduleName:
+    Description: EventBridge Scheduler schedule name.
+    Value: !Ref RefreshSchedule
+  AlarmTopicArn:
+    Description: SNS topic that receives CloudWatch alarms.
+    Value: !Ref AlarmTopic
+  EcsClusterName:
+    Description: Optional Fargate cluster (only when EnableFargate=true).
+    Condition: CreateFargate
+    Value: !Ref EcsCluster

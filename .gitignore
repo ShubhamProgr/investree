@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Local data and secrets
+.data/
+*.db
+.env
+.env.local
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# AWS SAM
+.aws-sam/
+samconfig.local.toml
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
+# Tooling caches
+.ruff_cache/
