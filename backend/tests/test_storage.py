@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from investree.storage import LocalStorage, prediction_key, raw_key
+from investree.storage import LocalStorage, dataset_metadata_key, prediction_key, raw_key
 
 
 def test_local_storage_roundtrip(tmp_path):
@@ -32,4 +32,7 @@ def test_local_storage_blocks_path_traversal(tmp_path):
 
 def test_key_layout():
     assert raw_key("RELIANCE.NS", 2026, 12) == "raw/ticker=RELIANCE.NS/year=2026/month=12/ohlcv.csv"
-    assert prediction_key("2026-12-08") == "predictions/prediction_date=2026-12-08/predictions.json"
+    assert prediction_key("2026-12-08") == (
+        "processed/predictions/prediction_date=2026-12-08/predictions.json"
+    )
+    assert dataset_metadata_key("raw") == "metadata/datasets/raw.json"

@@ -19,6 +19,50 @@ def correlation_matrix(prices: pd.DataFrame) -> pd.DataFrame:
     return returns.corr().round(4)
 
 
+def covariance_matrix(prices: pd.DataFrame) -> pd.DataFrame:
+    returns = returns_from_prices(prices)
+    if returns.empty:
+        return pd.DataFrame()
+    return returns.cov().round(6)
+
+
+def portfolio_performance(
+    prices: pd.DataFrame,
+    weights: dict[str, float],
+    risk_free: float = 0.0,
+    periods: int = 252,
+) -> dict:
+    """Historical, annualised performance metrics for a weighted basket."""
+    returns = returns_from_prices(prices)
+    if returns.empty:
+        return {}
+    tickers = [ticker for ticker in weights if ticker in returns.columns]
+    if not tickers:
+        return {}
+    raw = np.array([abs(float(weights[ticker])) for ticker in tickers], dtype=float)
+    total = raw.sum()
+    if total <= 0:
+        return {}
+    weight_vec = raw / total
+
+    portfolio_returns = returns[tickers].mul(weight_vec, axis=1).sum(axis=1)
+    mean_daily = float(portfolio_returns.mean())
+    vol_daily = float(portfolio_returns.std())
+    annual_return = mean_daily * periods
+    annual_vol = vol_daily * np.sqrt(periods)
+    sharpe = (annual_return - risk_free) / annual_vol if annual_vol else None
+    cumulative = float((1.0 + portfolio_returns).prod() - 1.0)
+    return {
+        "tickers": tickers,
+        "weights": {ticker: round(float(weight_vec[i]), 6) for i, ticker in enumerate(tickers)},
+        "observations": int(portfolio_returns.count()),
+        "annualised_return": round(annual_return, 6),
+        "annualised_volatility": round(annual_vol, 6),
+        "sharpe_ratio": None if sharpe is None else round(float(sharpe), 4),
+        "cumulative_return": round(cumulative, 6),
+    }
+
+
 def volatility_summary(prices: pd.DataFrame, annualise: bool = True) -> dict[str, float]:
     returns = returns_from_prices(prices)
     if returns.empty:

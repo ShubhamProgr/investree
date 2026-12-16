@@ -143,13 +143,17 @@ def get_storage(settings) -> Storage:
 
 
 # ---------------------------------------------------------------------------
-# Key layout (mirrors the structure suggested in the project brief)
+# Key layout — three top-level folders that form the data lake.
+#
+#   raw/        original OHLCV downloaded from yfinance (untouched)
+#   processed/  derived data: features, trained models, predictions
+#   metadata/   dataset manifests and model metadata (source, symbols,
+#               period, last-update timestamp, version)
 # ---------------------------------------------------------------------------
 
 RAW = "raw"
 PROCESSED = "processed"
-MODELS = "models"
-PREDICTIONS = "predictions"
+METADATA = "metadata"
 
 
 def raw_key(ticker: str, year: int, month: int) -> str:
@@ -161,19 +165,44 @@ def processed_key(ticker: str, year: int, month: int) -> str:
 
 
 def model_key() -> str:
-    return f"{MODELS}/random-forest/model.joblib"
+    return f"{PROCESSED}/models/random-forest/model.joblib"
 
 
 def model_metadata_key() -> str:
-    return f"{MODELS}/random-forest/model_metadata.json"
+    return f"{METADATA}/models/random-forest/model_metadata.json"
 
 
 def prediction_key(prediction_date: str) -> str:
-    return f"{PREDICTIONS}/prediction_date={prediction_date}/predictions.json"
+    return f"{PROCESSED}/predictions/prediction_date={prediction_date}/predictions.json"
 
 
 def latest_prediction_prefix() -> str:
-    return f"{PREDICTIONS}/"
+    return f"{PROCESSED}/predictions/"
+
+
+def dataset_metadata_key(dataset: str) -> str:
+    """Manifest describing a dataset (``raw`` or ``processed``)."""
+    return f"{METADATA}/datasets/{dataset}.json"
+
+
+def returns_key() -> str:
+    return f"{PROCESSED}/analysis/returns.csv"
+
+
+def correlation_key() -> str:
+    return f"{PROCESSED}/analysis/correlation.csv"
+
+
+def covariance_key() -> str:
+    return f"{PROCESSED}/analysis/covariance.csv"
+
+
+def volatility_key() -> str:
+    return f"{PROCESSED}/analysis/volatility.json"
+
+
+def portfolio_performance_key() -> str:
+    return f"{PROCESSED}/portfolio/performance.json"
 
 
 def read_csv(storage: Storage, key: str):

@@ -153,10 +153,24 @@ No news feeds, sentiment analysis, FinBERT, or secondary data providers are used
 investree-data/
   raw/ticker=RELIANCE.NS/year=2026/month=12/ohlcv.csv
   processed/ticker=RELIANCE.NS/year=2026/month=12/features.csv
-  models/random-forest/model.joblib
-  models/random-forest/model_metadata.json
-  predictions/prediction_date=2026-12-08/predictions.json
+  processed/models/random-forest/model.joblib
+  processed/predictions/prediction_date=2026-12-08/predictions.json
+  processed/analysis/returns.csv
+  processed/analysis/correlation.csv
+  processed/analysis/covariance.csv
+  processed/analysis/volatility.json
+  processed/portfolio/performance.json
+  metadata/datasets/raw.json
+  metadata/datasets/processed.json
+  metadata/models/random-forest/model_metadata.json
 ```
+
+Three top-level folders form the data lake: `raw/` holds the untouched OHLCV
+data from yfinance, `processed/` holds derived features, analysis matrices
+(returns, correlation, covariance, volatility), equal-weight portfolio
+performance, plus trained models and predictions, and `metadata/` holds dataset
+manifests (source, symbols, period, last-update timestamp, version) and model
+metadata.
 
 Keys are derived from the data, never hardcoded. Rerunning the same ticker/date
 overwrites the same key, so the workflow is idempotent.
