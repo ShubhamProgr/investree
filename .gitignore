@@ -29,3 +29,5 @@ samconfig.local.toml
 
 # Tooling caches
 .ruff_cache/
+
+IMPLEMENTATION_PLAN.md
