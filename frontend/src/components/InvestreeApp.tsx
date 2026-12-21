@@ -1,18 +1,28 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { MotionConfig } from "framer-motion";
+import { Plus, Search } from "lucide-react";
 
 import {
   api,
   type CorrelationResponse,
+  type HistoryRecord,
   type Portfolio,
   type PredictionsResponse,
 } from "@/lib/api";
 
-import CorrelationHeatmap from "./CorrelationHeatmap";
-import PortfolioBuilder from "./PortfolioBuilder";
-import PortfolioDashboard from "./PortfolioDashboard";
-import PredictionPanel from "./PredictionPanel";
+import AmbientBackground from "@/components/ui/AmbientBackground";
+import Sidebar from "@/components/layout/Sidebar";
+import Topbar from "@/components/layout/Topbar";
+import ModalDrawer from "@/components/ui/ModalDrawer";
+import StockSearch from "@/components/StockSearch";
+import StockHistoryChart from "@/components/charts/StockHistoryChart";
+import CorrelationHeatmap from "@/components/charts/CorrelationHeatmap";
+import PortfolioBuilder from "@/components/PortfolioBuilder";
+import PortfolioDashboard from "@/components/PortfolioDashboard";
+import PredictionPanel from "@/components/PredictionPanel";
+import { ToastProvider } from "@/components/ui/ToastProvider";
 
 type Tab = "portfolio" | "predictions" | "diversification";
 
@@ -23,11 +33,26 @@ interface PortfolioRef {
   name: string;
 }
 
+const PRESET_BASKETS: Record<string, string> = {
+  "Nifty IT": "TCS.NS, INFY.NS, HCLTECH.NS, WIPRO.NS, TECHM.NS",
+  "Banking & Finance": "HDFCBANK.NS, ICICIBANK.NS, KOTAKBANK.NS, AXISBANK.NS, SBIN.NS",
+  "US Tech": "AAPL, MSFT, GOOGL, AMZN, NVDA",
+};
+
 export default function InvestreeApp() {
   const [userId, setUserId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("portfolio");
   const [health, setHealth] = useState<{ storage: string; database: string } | null>(null);
   const [healthError, setHealthError] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [stockExplorerOpen, setStockExplorerOpen] = useState(false);
+  const [stockSearchQuery, setStockSearchQuery] = useState("");
+  const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
+  const [stockRecords, setStockRecords] = useState<HistoryRecord[] | null>(null);
+  const [stockLoading, setStockLoading] = useState(false);
+  const [stockError, setStockError] = useState<string | null>(null);
 
   const [portfolios, setPortfolios] = useState<PortfolioRef[]>([]);
   const [active, setActive] = useState<Portfolio | null>(null);
@@ -124,6 +149,7 @@ export default function InvestreeApp() {
     setPortfolios((current) => [{ id: portfolio.id, name: portfolio.name }, ...current]);
     setActive(portfolio);
     setTab("portfolio");
+    setBuilderOpen(false);
   }
 
   function handleChanged(portfolio: Portfolio) {
@@ -153,213 +179,263 @@ export default function InvestreeApp() {
     setTab("diversification");
   }
 
-  return (
-    <div className="app">
-      <aside className="sidebar">
-        <nav className="side-nav" aria-label="Primary">
-          <button
-            className={`side-link ${tab === "portfolio" ? "active" : ""}`}
-            onClick={() => setTab("portfolio")}
-            aria-current={tab === "portfolio" ? "page" : undefined}
-            title="Portfolio simulator"
-          >
-            <span className="side-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                width="20"
-                height="20"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M3 3v18h18" />
-                <path d="M7 14l4-4 3 3 5-6" />
-              </svg>
-            </span>
-            <span className="side-text">Portfolio simulator</span>
-          </button>
-          <button
-            className={`side-link ${tab === "predictions" ? "active" : ""}`}
-            onClick={() => {
-              setTab("predictions");
-              if (!predictions && !predictionsLoading) void refreshPredictions();
-            }}
-            aria-current={tab === "predictions" ? "page" : undefined}
-            title="Model predictions"
-          >
-            <span className="side-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                width="20"
-                height="20"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <polyline points="3 17 9 11 13 15 21 7" />
-                <polyline points="15 7 21 7 21 13" />
-              </svg>
-            </span>
-            <span className="side-text">Model predictions</span>
-          </button>
-          <button
-            className={`side-link ${tab === "diversification" ? "active" : ""}`}
-            onClick={openDiversification}
-            aria-current={tab === "diversification" ? "page" : undefined}
-            title="Diversification"
-          >
-            <span className="side-icon" aria-hidden="true">
-              <svg
-                viewBox="0 0 24 24"
-                width="20"
-                height="20"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <rect x="3" y="3" width="7" height="7" rx="1.5" />
-                <rect x="14" y="3" width="7" height="7" rx="1.5" />
-                <rect x="3" y="14" width="7" height="7" rx="1.5" />
-                <rect x="14" y="14" width="7" height="7" rx="1.5" />
-              </svg>
-            </span>
-            <span className="side-text">Diversification</span>
-          </button>
-        </nav>
-      </aside>
+  const useActivePortfolio = () => {
+    if (!active || active.holdings.length < 2) return;
+    const tickers = active.holdings.map((holding) => holding.ticker).join(", ");
+    setDivInput(tickers);
+    void runCorrelation(tickers);
+    setTab("diversification");
+  };
 
-      <div className="app-main">
-        <header className="topbar">
-          <div className="brand">
-            <div className="brand-mark">IT</div>
-            <div className="brand-text">
-              <h1>Investree</h1>
-              <p>Simulate today. Invest smarter tomorrow.</p>
+  const fillPreset = (tickers: string) => {
+    setDivInput(tickers);
+    setTab("diversification");
+  };
+
+  const openStockExplorer = () => {
+    setStockExplorerOpen(true);
+    setMobileOpen(false);
+  };
+
+  const fetchStockHistory = useCallback(async (ticker: string) => {
+    setSelectedTicker(ticker);
+    setStockLoading(true);
+    setStockError(null);
+    setStockRecords(null);
+    try {
+      const response = await api.history(ticker, "1y");
+      setStockRecords(response.records);
+    } catch (err) {
+      setStockError(err instanceof Error ? err.message : "Could not load stock history");
+    } finally {
+      setStockLoading(false);
+    }
+  }, []);
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <ToastProvider>
+        <div className="app">
+          <AmbientBackground />
+
+          <Sidebar
+            tab={tab}
+            setTab={setTab}
+            collapsed={collapsed}
+            setCollapsed={setCollapsed}
+            mobileOpen={mobileOpen}
+            setMobileOpen={setMobileOpen}
+          />
+
+          <div className={`app-main ${collapsed ? "sidebar-collapsed" : ""}`}>
+            <Topbar
+              openMobileDrawer={() => setMobileOpen(true)}
+              onOpenStockExplorer={openStockExplorer}
+              portfolios={portfolios}
+              activeId={active?.id ?? null}
+              onSelectPortfolio={(id) => void loadPortfolio(id)}
+              onNewPortfolio={() => {
+                setMobileOpen(false);
+                setBuilderOpen(true);
+              }}
+              userId={userId}
+            />
+
+            <div className="container">
+              {error ? <div className="error">{error}</div> : null}
+
+              {tab === "portfolio" ? (
+                <div className="grid" style={{ gap: 20 }}>
+                  {portfolios.length > 0 ? (
+                    <div className="panel">
+                      <div className="row between">
+                        <div>
+                          <h2>Your portfolios</h2>
+                          <p className="sub">Select a portfolio to view its simulated performance.</p>
+                        </div>
+                      </div>
+                      <div className="row">
+                        {portfolios.map((portfolio) => (
+                          <button
+                            key={portfolio.id}
+                            className={`btn small ${active?.id === portfolio.id ? "primary" : ""}`}
+                            onClick={() => void loadPortfolio(portfolio.id)}
+                            disabled={loadingPortfolio}
+                          >
+                            {portfolio.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {loadingPortfolio ? (
+                    <div className="panel">
+                      <span className="spin" /> <span className="muted">Loading portfolio…</span>
+                    </div>
+                  ) : active ? (
+                    <PortfolioDashboard portfolio={active} onChanged={handleChanged} onDeleted={handleDeleted} />
+                  ) : null}
+
+                  {!portfolios.length && !loadingPortfolio && !active ? (
+                    <div className="panel">
+                      <div className="flex flex-col items-center justify-center py-10">
+                        <div className="w-20 h-20 rounded-2xl border border-[rgba(148,163,184,0.2)] bg-[rgba(148,163,184,0.05)] flex items-center justify-center text-muted mb-4">
+                          <Plus size={28} strokeWidth={2} />
+                        </div>
+                        <h3 className="text-sm font-semibold text-text">No portfolios yet</h3>
+                        <p className="mt-2 text-xs text-muted max-w-xs leading-relaxed text-center">
+                          Create your first virtual portfolio to start simulating holdings and
+                          performance.
+                        </p>
+                        <button
+                          onClick={() => setBuilderOpen(true)}
+                          className="mt-6 btn primary text-xs px-4 py-2 flex items-center gap-2"
+                        >
+                          <Plus size={14} strokeWidth={2} />
+                          Create portfolio
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {tab === "predictions" ? (
+                <div className="grid" style={{ gap: 16 }}>
+                  <PredictionPanel
+                    data={predictions}
+                    loading={predictionsLoading}
+                    error={predictionsError}
+                    onRefresh={() => void refreshPredictions()}
+                  />
+                </div>
+              ) : null}
+
+              {tab === "diversification" ? (
+                <div className="grid" style={{ gap: 16 }}>
+                  <section className="panel">
+                    <h2>Correlation and diversification</h2>
+                    <p className="sub">
+                      Analyse historical return relationships between selected stocks. Lower correlation
+                      generally means more diversification.
+                    </p>
+                    <div className="row" style={{ alignItems: "flex-end" }}>
+                      <div style={{ flex: 1, minWidth: 240 }}>
+                        <label htmlFor="div-tickers">Tickers (comma separated)</label>
+                        <div className="relative">
+                          <input
+                            id="div-tickers"
+                            value={divInput}
+                            onChange={(event) => setDivInput(event.target.value)}
+                            className="w-full py-2 px-3 border border-glass-border rounded-lg bg-glass-bg text-text outline-none focus:border-cyan transition-colors backdrop-blur-sm"
+                          />
+                          {divInput && (
+                            <button
+                              type="button"
+                              onClick={() => setDivInput("")}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-text"
+                            >
+                              <span className="w-4 h-4">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                  <path d="M18 6L6 18M6 6l12 12" />
+                                </svg>
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                        <div className="mt-2 flex gap-2 flex-wrap">
+                          <button
+                            className="btn ghost text-xs px-2 py-1"
+                            onClick={() => useActivePortfolio()}
+                            disabled={!active || active.holdings.length < 2}
+                          >
+                            Use Active Portfolio
+                          </button>
+                          {Object.entries(PRESET_BASKETS).map(([name, tickers]) => (
+                            <button
+                              key={name}
+                              className="btn ghost text-xs px-2 py-1"
+                              onClick={() => fillPreset(tickers)}
+                            >
+                              {name}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <button
+                        className="btn primary"
+                        onClick={() => void runCorrelation(divInput)}
+                        disabled={correlationLoading}
+                      >
+                        {correlationLoading ? "Analysing…" : "Analyse"}
+                      </button>
+                    </div>
+                  </section>
+
+                  {correlationError ? <div className="error">{correlationError}</div> : null}
+
+                  <section className="panel">
+                    {correlation ? (
+                      <CorrelationHeatmap data={correlation} />
+                    ) : (
+                      <div className="empty">
+                        Enter at least two tickers and run the analysis to see the correlation heatmap.
+                      </div>
+                    )}
+                  </section>
+                </div>
+              ) : null}
+
+              <footer className="footer">
+                Investree is an educational paper-trading and market-analysis tool. Predictions and
+                simulated portfolio results are not guarantees of future performance and are not
+                personalised financial advice. No real trades are placed. Market data comes from
+                yfinance; model outputs are probabilities, not price targets.
+              </footer>
             </div>
           </div>
 
-          <span className="status-pill">
-            <span className={`dot ${healthError ? "bad" : ""}`} />
-            {healthError
-              ? "API offline"
-              : health
-                ? `${health.storage} storage · ${health.database} db`
-                : "Connecting…"}
-          </span>
-        </header>
+          <ModalDrawer
+            open={builderOpen}
+            onClose={() => setBuilderOpen(false)}
+            title="Build a virtual portfolio"
+          >
+            <PortfolioBuilder userId={userId!} onCreated={handleCreated} />
+          </ModalDrawer>
 
-        <div className="container">
-          {error ? <div className="error">{error}</div> : null}
-
-      {tab === "portfolio" ? (
-        <div className="grid" style={{ gap: 20 }}>
-          {userId ? <PortfolioBuilder userId={userId} onCreated={handleCreated} /> : null}
-
-          {portfolios.length > 0 ? (
-            <div className="panel">
-              <div className="row between">
-                <div>
-                  <h2>Your portfolios</h2>
-                  <p className="sub">Select a portfolio to view its simulated performance.</p>
+          <ModalDrawer
+            open={stockExplorerOpen}
+            onClose={() => setStockExplorerOpen(false)}
+            title="Stock explorer — S3 price history"
+          >
+            <div className="flex flex-col h-full">
+              <div className="mb-4">
+                <StockSearch onAdd={fetchStockHistory} />
+              </div>
+              {stockError ? (
+                <div className="error mb-4">{stockError}</div>
+              ) : null}
+              {stockLoading ? (
+                <div className="flex-1 flex flex-col items-center justify-center py-10">
+                  <span className="spin" /> <span className="ml-2 muted">Loading history from S3…</span>
                 </div>
-              </div>
-              <div className="row">
-                {portfolios.map((portfolio) => (
-                  <button
-                    key={portfolio.id}
-                    className={`btn small ${active?.id === portfolio.id ? "primary" : ""}`}
-                    onClick={() => void loadPortfolio(portfolio.id)}
-                    disabled={loadingPortfolio}
-                  >
-                    {portfolio.name}
-                  </button>
-                ))}
-              </div>
+              ) : selectedTicker && stockRecords ? (
+                <div className="flex-1">
+                  <StockHistoryChart
+                    records={stockRecords}
+                    ticker={selectedTicker}
+                  />
+                </div>
+              ) : (
+                <div className="flex-1 flex flex-col items-center justify-center py-10">
+                  <div className="empty">Search for a ticker to view its S3-stored price history.</div>
+                </div>
+              )}
             </div>
-          ) : null}
-
-          {loadingPortfolio ? (
-            <div className="panel">
-              <span className="spin" /> <span className="muted">Loading portfolio…</span>
-            </div>
-          ) : active ? (
-            <PortfolioDashboard portfolio={active} onChanged={handleChanged} onDeleted={handleDeleted} />
-          ) : (
-            <div className="panel">
-              <div className="empty">
-                Create a virtual portfolio above to see holdings, performance, and profit/loss.
-              </div>
-            </div>
-          )}
+          </ModalDrawer>
         </div>
-      ) : null}
-
-      {tab === "predictions" ? (
-        <div className="grid" style={{ gap: 16 }}>
-          <PredictionPanel
-            data={predictions}
-            loading={predictionsLoading}
-            error={predictionsError}
-            onRefresh={() => void refreshPredictions()}
-          />
-        </div>
-      ) : null}
-
-      {tab === "diversification" ? (
-        <div className="grid" style={{ gap: 16 }}>
-          <section className="panel">
-            <h2>Correlation and diversification</h2>
-            <p className="sub">
-              Analyse historical return relationships between selected stocks. Lower correlation
-              generally means more diversification.
-            </p>
-            <div className="row" style={{ alignItems: "flex-end" }}>
-              <div style={{ flex: 1, minWidth: 240 }}>
-                <label htmlFor="div-tickers">Tickers (comma separated)</label>
-                <input
-                  id="div-tickers"
-                  value={divInput}
-                  onChange={(event) => setDivInput(event.target.value)}
-                />
-              </div>
-              <button
-                className="btn primary"
-                onClick={() => void runCorrelation(divInput)}
-                disabled={correlationLoading}
-              >
-                {correlationLoading ? "Analysing…" : "Analyse"}
-              </button>
-            </div>
-          </section>
-
-          {correlationError ? <div className="error">{correlationError}</div> : null}
-
-          <section className="panel">
-            {correlation ? (
-              <CorrelationHeatmap data={correlation} />
-            ) : (
-              <div className="empty">
-                Enter at least two tickers and run the analysis to see the correlation heatmap.
-              </div>
-            )}
-          </section>
-        </div>
-      ) : null}
-
-      <footer className="footer">
-        Investree is an educational paper-trading and market-analysis tool. Predictions and
-        simulated portfolio results are not guarantees of future performance and are not
-        personalised financial advice. No real trades are placed. Market data comes from yfinance;
-        model outputs are probabilities, not price targets.
-      </footer>
-        </div>
-      </div>
-    </div>
+      </ToastProvider>
+    </MotionConfig>
   );
 }

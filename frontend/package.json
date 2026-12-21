@@ -10,9 +10,13 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "framer-motion": "^15.0.3",
+    "lucide-react": "^1.94.0",
     "next": "15.1.6",
     "react": "19.0.0",
-    "react-dom": "19.0.0"
+    "react-dom": "19.0.0",
+    "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
     "@types/node": "22.10.7",

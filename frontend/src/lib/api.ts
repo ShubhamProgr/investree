@@ -126,10 +126,12 @@ export const api = {
   stocks: (query: string) =>
     request<{ stocks: Stock[] }>(`/api/stocks?q=${encodeURIComponent(query)}`),
 
-  history: (ticker: string, period = "1y") =>
-    request<{ ticker: string; records: HistoryRecord[] }>(
-      `/api/stocks/${encodeURIComponent(ticker)}/history?period=${period}`,
-    ),
+  history: (ticker: string, period = "1y") => {
+    const path = `/api/stocks/${encodeURIComponent(ticker)}/history?period=${period}`;
+    return AWS_API_BASE
+      ? request<{ ticker: string; records: HistoryRecord[] }>(path, undefined, AWS_API_BASE)
+      : request<{ ticker: string; records: HistoryRecord[] }>(path);
+  },
 
   predictions: (date?: string) => {
     const suffix = date ? `?date=${date}` : "";
