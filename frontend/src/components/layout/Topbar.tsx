@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { LayoutDashboard, Activity, Maximize2, Plus, Moon, Sun, ExternalLink } from "lucide-react";
 
 import { api } from "@/lib/api";
@@ -25,6 +25,22 @@ export default function Topbar({ tab, setTab, onNewPortfolio, hasPortfolios }: T
   const { theme, toggleTheme } = useTheme();
   const [healthError, setHealthError] = useState(false);
   const [connecting, setConnecting] = useState(true);
+  const headerRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const updateHeight = () => {
+      document.documentElement.style.setProperty(
+        "--topbar-height",
+        `${header.offsetHeight}px`,
+      );
+    };
+    updateHeight();
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
 
   const checkHealth = useCallback(() => {
     api.health()
@@ -45,7 +61,7 @@ export default function Topbar({ tab, setTab, onNewPortfolio, hasPortfolios }: T
   }, [checkHealth]);
 
   return (
-    <header className="topbar">
+    <header className="topbar" ref={headerRef}>
       <div className="topbar-row">
         <nav className="top-nav" aria-label="Primary">
           {NAV_ITEMS.map((item) => {

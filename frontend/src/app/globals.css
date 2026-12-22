@@ -167,7 +167,10 @@ button {
 
 .app-bg {
   position: fixed;
-  inset: 0;
+  top: var(--topbar-height, 0px);
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
@@ -208,9 +211,9 @@ button {
   flex-direction: column;
   gap: 10px;
   padding: 10px 20px 12px;
-  background: var(--glass-gradient), var(--glass-fill);
-  border-bottom: 1px solid var(--glass-edge);
-  box-shadow: var(--glass-shine);
+  background: #000;
+  border-bottom: 1px solid #000;
+  box-shadow: none;
 }
 
 .topbar-row {
