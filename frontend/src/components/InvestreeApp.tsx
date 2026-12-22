@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { MotionConfig } from "framer-motion";
-import { Plus } from "lucide-react";
 
 import {
   api,
@@ -22,7 +21,7 @@ import PortfolioBuilder from "@/components/PortfolioBuilder";
 import PortfolioDashboard from "@/components/PortfolioDashboard";
 import PredictionPanel from "@/components/PredictionPanel";
 import { ToastProvider } from "@/components/ui/ToastProvider";
-import BackgroundVideo from "@/components/ui/BackgroundVideo";
+import BackgroundImage from "@/components/ui/BackgroundImage";
 
 type Tab = "portfolio" | "predictions" | "diversification";
 
@@ -200,7 +199,7 @@ export default function InvestreeApp() {
     <MotionConfig reducedMotion="user">
       <ToastProvider>
         <div className="app">
-          <BackgroundVideo />
+          <BackgroundImage />
           <div className="app-main">
             <Topbar
               tab={tab}
@@ -209,90 +208,76 @@ export default function InvestreeApp() {
               onNewPortfolio={() => setBuilderOpen(true)}
             />
 
-            <div className="container">
+            <div className={`container ${tab === "portfolio" ? "container-portfolio" : ""}`}>
               {error ? <div className="error">{error}</div> : null}
 
               {tab === "portfolio" ? (
-                <>
-                  <MarketTickerScreen
-                    onSelectStock={(ticker) => {
-                      setStockExplorerOpen(true);
-                      void fetchStockHistory(ticker);
-                    }}
-                  />
-                  <div className="ticker-action-row">
-                    <button className="btn primary" onClick={() => setBuilderOpen(true)}>
-                      <Plus size={16} /> Create your paper portfolio
-                    </button>
+                <div className="portfolio-layout">
+                  <aside className="portfolio-note">
+                    Investree is an educational paper-trading and market-analysis tool. Predictions
+                    and simulated portfolio results are not guarantees of future performance and are
+                    not personalised financial advice. No real trades are placed. Market data comes
+                    from yfinance; model outputs are probabilities, not price targets.
+                  </aside>
+
+                  <div className="portfolio-main">
                     {portfolios.length > 0 ? (
-                      <button className="btn ghost" onClick={() => setTab("diversification")}>
-                        Explore diversification
-                      </button>
-                    ) : null}
-                  </div>
-                </>
-              ) : null}
-
-              {tab === "portfolio" ? (
-                <div className="grid" style={{ gap: 20 }}>
-
-                  {portfolios.length > 0 ? (
-                    <div className="panel">
-                      <div className="row between">
-                        <div>
-                          <h2>Your portfolios</h2>
-                          <p className="sub">Select a portfolio to view its simulated performance.</p>
-                        </div>
-                      </div>
-                      <div className="row">
-                        {portfolios.map((portfolio) => (
-                          <button
-                            key={portfolio.id}
-                            className={`btn small ${active?.id === portfolio.id ? "primary" : ""}`}
-                            onClick={() => void loadPortfolio(portfolio.id)}
-                            disabled={loadingPortfolio}
-                          >
-                            {portfolio.name}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {loadingPortfolio ? (
-                    <div className="panel">
-                      <span className="spin" /> <span className="muted">Loading portfolio…</span>
-                    </div>
-                  ) : active ? (
-                    <PortfolioDashboard
-                      portfolio={active}
-                      onChanged={handleChanged}
-                      onDeleted={handleDeleted}
-                      onRefresh={() => void loadPortfolio(active.id)}
-                    />
-                  ) : null}
-
-                  {!portfolios.length && !loadingPortfolio && !active ? (
-                    <div className="panel">
-                      <div className="flex flex-col items-center justify-center py-10">
-                        <div className="w-20 h-20 rounded-2xl border border-[rgba(148,163,184,0.2)] bg-[rgba(148,163,184,0.05)] flex items-center justify-center text-muted mb-4">
-                          <Plus size={28} strokeWidth={2} />
-                        </div>
-                        <h3 className="text-sm font-semibold text-text">No portfolios yet</h3>
-                        <p className="mt-2 text-xs text-muted max-w-xs leading-relaxed text-center">
-                          Create your first virtual portfolio to start simulating holdings and
-                          performance.
-                        </p>
-                        <button
-                          onClick={() => setBuilderOpen(true)}
-                          className="mt-6 btn primary text-xs px-4 py-2 flex items-center gap-2"
-                        >
-                          <Plus size={14} strokeWidth={2} />
-                          Create portfolio
+                      <div className="ticker-action-row">
+                        <button className="btn ghost" onClick={() => setTab("diversification")}>
+                          Explore diversification
                         </button>
                       </div>
+                    ) : null}
+
+                    <div className="grid" style={{ gap: 20 }}>
+                      {portfolios.length > 0 ? (
+                        <div className="panel">
+                          <div className="row between">
+                            <div>
+                              <h2>Your portfolios</h2>
+                              <p className="sub">
+                                Select a portfolio to view its simulated performance.
+                              </p>
+                            </div>
+                          </div>
+                          <div className="row">
+                            {portfolios.map((portfolio) => (
+                              <button
+                                key={portfolio.id}
+                                className={`btn small ${active?.id === portfolio.id ? "primary" : ""}`}
+                                onClick={() => void loadPortfolio(portfolio.id)}
+                                disabled={loadingPortfolio}
+                              >
+                                {portfolio.name}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {loadingPortfolio ? (
+                        <div className="panel">
+                          <span className="spin" /> <span className="muted">Loading portfolio…</span>
+                        </div>
+                      ) : active ? (
+                        <PortfolioDashboard
+                          portfolio={active}
+                          onChanged={handleChanged}
+                          onDeleted={handleDeleted}
+                          onRefresh={() => void loadPortfolio(active.id)}
+                        />
+                      ) : null}
                     </div>
-                  ) : null}
+                  </div>
+
+                  <aside className="ticker-sidebar">
+                    <MarketTickerScreen
+                      onSelectStock={(ticker) => {
+                        setStockExplorerOpen(true);
+                        void fetchStockHistory(ticker);
+                      }}
+                    />
+                  </aside>
                 </div>
               ) : null}
 
@@ -323,7 +308,7 @@ export default function InvestreeApp() {
                             id="div-tickers"
                             value={divInput}
                             onChange={(event) => setDivInput(event.target.value)}
-                            className="w-full py-2 px-3 border border-glass-border rounded-lg bg-glass-bg text-text outline-none focus:border-cyan transition-colors backdrop-blur-sm"
+                            className="w-full py-2 px-3 border border-glass-border rounded-lg bg-glass-bg text-text outline-none focus:border-cyan transition-colors"
                           />
                           {divInput && (
                             <button
@@ -382,12 +367,14 @@ export default function InvestreeApp() {
                 </div>
               ) : null}
 
-              <footer className="footer">
-                Investree is an educational paper-trading and market-analysis tool. Predictions and
-                simulated portfolio results are not guarantees of future performance and are not
-                personalised financial advice. No real trades are placed. Market data comes from
-                yfinance; model outputs are probabilities, not price targets.
-              </footer>
+              {tab !== "portfolio" ? (
+                <footer className="footer">
+                  Investree is an educational paper-trading and market-analysis tool. Predictions and
+                  simulated portfolio results are not guarantees of future performance and are not
+                  personalised financial advice. No real trades are placed. Market data comes from
+                  yfinance; model outputs are probabilities, not price targets.
+                </footer>
+              ) : null}
             </div>
           </div>
 

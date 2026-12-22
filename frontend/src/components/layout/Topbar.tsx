@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { LayoutDashboard, Activity, Maximize2, Plus, Moon, Sun } from "lucide-react";
+import { LayoutDashboard, Activity, Maximize2, Plus, Moon, Sun, ExternalLink } from "lucide-react";
 
 import { api } from "@/lib/api";
 import { useTheme } from "@/components/ThemeProvider";
@@ -63,6 +63,15 @@ export default function Topbar({ tab, setTab, onNewPortfolio, hasPortfolios }: T
               </button>
             );
           })}
+          <a
+            className="top-link"
+            href="https://www.stockanalytics.me/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <ExternalLink size={16} aria-hidden="true" />
+            <span>Stock Analytics</span>
+          </a>
         </nav>
 
         <div className="flex items-center justify-end gap-2">

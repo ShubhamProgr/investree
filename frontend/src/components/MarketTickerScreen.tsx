@@ -20,6 +20,7 @@ export default function MarketTickerScreen({ onSelectStock }: Props) {
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [industry, setIndustry] = useState("All");
   const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
 
   useEffect(() => {
     api.quotes().then((result) => setQuotes(result.quotes)).catch(() => setQuotes([]));
@@ -54,9 +55,9 @@ export default function MarketTickerScreen({ onSelectStock }: Props) {
         </button>
       </div>
       <div
-        className={`ticker-viewport ${paused ? "paused" : ""}`}
-        onMouseEnter={(event) => event.currentTarget.classList.add("paused")}
-        onMouseLeave={(event) => event.currentTarget.classList.remove("paused")}
+        className={`ticker-viewport ${paused || hovered ? "paused" : ""}`}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
       >
         <div className="ticker-track">
           {[...filtered, ...filtered].map((quote, index) => {

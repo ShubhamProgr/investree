@@ -143,7 +143,7 @@ export default function PredictionPanel({ data, loading, error, onRefresh }: Pro
                 placeholder="Filter by ticker…"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
-                className="w-48 text-xs border border-glass-border rounded-lg bg-glass-bg px-2.5 py-1.5 text-text outline-none focus:border-cyan transition-colors backdrop-blur-sm"
+                className="w-48 text-xs border border-glass-border rounded-lg bg-glass-bg px-2.5 py-1.5 text-text outline-none focus:border-cyan transition-colors"
               />
             </div>
             <div className="flex items-center gap-1 border border-glass-border rounded-lg bg-white/5 px-1">

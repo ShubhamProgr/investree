@@ -45,8 +45,8 @@
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 14px 36px rgba(0, 0, 0, 0.4);
   --app-overlay: rgba(247, 245, 240, 0.30);
 
-  --glass-fill: rgba(10, 16, 30, 0.22);
-  --glass-fill-strong: rgba(14, 22, 40, 0.32);
+  --glass-fill: rgba(10, 16, 30, 0.42);
+  --glass-fill-strong: rgba(14, 22, 40, 0.52);
   --glass-edge: rgba(255, 255, 255, 0.38);
   --glass-shine:
     inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 -1px 0 rgba(255, 255, 255, 0.08),
@@ -82,8 +82,8 @@
   --glass-border: var(--border);
   --app-overlay: rgba(18, 20, 23, 0.44);
 
-  --glass-fill: rgba(8, 12, 20, 0.30);
-  --glass-fill-strong: rgba(14, 20, 32, 0.40);
+  --glass-fill: rgba(8, 12, 20, 0.46);
+  --glass-fill-strong: rgba(14, 20, 32, 0.56);
   --glass-edge: rgba(255, 255, 255, 0.30);
   --glass-shine:
     inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 -1px 0 rgba(255, 255, 255, 0.06),
@@ -140,16 +140,12 @@ button {
   border: 1px solid var(--glass-edge);
   border-radius: var(--radius);
   box-shadow: var(--glass-shine);
-  backdrop-filter: blur(38px) saturate(240%) brightness(1.06);
-  -webkit-backdrop-filter: blur(38px) saturate(240%) brightness(1.06);
 }
 
 .glass-elevated {
   background: var(--glass-gradient), var(--glass-fill-strong);
   border: 1px solid var(--glass-edge);
   box-shadow: var(--glass-shine);
-  backdrop-filter: blur(42px) saturate(260%) brightness(1.06);
-  -webkit-backdrop-filter: blur(42px) saturate(260%) brightness(1.06);
 }
 
 .glass-highlight {
@@ -177,13 +173,25 @@ button {
   pointer-events: none;
 }
 
-.app-bg-video {
+.app-bg-image {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  inset: -5%;
+  width: 110%;
+  height: 110%;
   object-fit: cover;
   object-position: center;
+  transform: translateZ(0);
+  will-change: transform;
+  animation: bg-pan 36s ease-in-out infinite alternate;
+}
+
+@keyframes bg-pan {
+  0% {
+    transform: translate3d(-1.5%, -1%, 0) scale(1.05);
+  }
+  100% {
+    transform: translate3d(1.5%, 1%, 0) scale(1.14);
+  }
 }
 
 .app-bg-overlay {
@@ -203,8 +211,6 @@ button {
   background: var(--glass-gradient), var(--glass-fill);
   border-bottom: 1px solid var(--glass-edge);
   box-shadow: var(--glass-shine);
-  backdrop-filter: blur(42px) saturate(260%) brightness(1.06);
-  -webkit-backdrop-filter: blur(42px) saturate(260%) brightness(1.06);
 }
 
 .topbar-row {
@@ -244,6 +250,7 @@ button {
   font-weight: 600;
   font-size: 13px;
   white-space: nowrap;
+  text-decoration: none;
   transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
 
@@ -260,8 +267,6 @@ button {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
     0 4px 16px rgba(59, 130, 246, 0.25);
-  backdrop-filter: blur(22px) saturate(220%) brightness(1.04);
-  -webkit-backdrop-filter: blur(22px) saturate(220%) brightness(1.04);
 }
 
 .top-icon {
@@ -285,8 +290,6 @@ button {
   color: var(--muted);
   font-size: 12px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  backdrop-filter: blur(26px) saturate(220%) brightness(1.04);
-  -webkit-backdrop-filter: blur(26px) saturate(220%) brightness(1.04);
 }
 
 .dot {
@@ -389,8 +392,6 @@ button {
   border-radius: var(--radius);
   padding: 18px;
   box-shadow: var(--glass-shine);
-  backdrop-filter: blur(38px) saturate(240%) brightness(1.06);
-  -webkit-backdrop-filter: blur(38px) saturate(240%) brightness(1.06);
 }
 
 .panel h2 {
@@ -411,8 +412,6 @@ button {
   border-radius: var(--radius);
   padding: 16px;
   box-shadow: var(--glass-shine);
-  backdrop-filter: blur(38px) saturate(240%) brightness(1.06);
-  -webkit-backdrop-filter: blur(38px) saturate(240%) brightness(1.06);
 }
 
 .stat .label {
@@ -458,7 +457,6 @@ select {
   color: var(--text);
   font: inherit;
   outline: none;
-  backdrop-filter: blur(8px);
 }
 
 input:focus,
@@ -487,7 +485,6 @@ label {
   font-weight: 600;
   font-size: 13px;
   transition: transform 0.05s ease, border-color 0.15s ease, background 0.15s ease;
-  backdrop-filter: blur(8px);
 }
 
 .btn:hover {
@@ -758,6 +755,10 @@ tr:last-child td {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .app-bg-image {
+    animation: none;
+    transform: none;
+  }
   .aurora-orb {
     animation: none;
   }
@@ -794,24 +795,87 @@ tr:last-child td {
   color: var(--muted);
 }
 
+.container-portfolio {
+  max-width: 1920px;
+}
+
+.portfolio-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.portfolio-note {
+  grid-column: 1;
+  grid-row: 1;
+  min-height: 520px;
+  padding: 24px 26px;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius);
+  background: var(--glass-gradient), var(--glass-fill);
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 1.7;
+}
+
+.portfolio-main {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.ticker-sidebar {
+  grid-column: 2;
+  grid-row: 1;
+  width: 100%;
+  justify-self: stretch;
+}
+
+@media (max-width: 1280px) {
+  .portfolio-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .portfolio-note,
+  .portfolio-main,
+  .ticker-sidebar {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .ticker-sidebar {
+    width: 100%;
+    max-width: 520px;
+    margin: 0 auto;
+  }
+}
+
 .market-ticker {
-  border: 1px solid var(--border);
+  height: 520px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(148, 163, 184, 0.25);
   border-radius: 14px;
-  background: var(--surface);
+  background: #000;
+  color: #f1f5f9;
   overflow: hidden;
 }
 
 .ticker-controls {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.25);
 }
 
 .ticker-filters {
   display: flex;
+  flex: 1;
+  min-width: 0;
   gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
@@ -821,16 +885,16 @@ tr:last-child td {
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
-  color: var(--muted);
+  color: #94a3b8;
   padding: 7px 10px;
   font-size: 12px;
   white-space: nowrap;
 }
 
 .ticker-filter.active {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: var(--accent);
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
 }
 
 .ticker-pause {
@@ -839,21 +903,25 @@ tr:last-child td {
   height: 34px;
   display: grid;
   place-items: center;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(148, 163, 184, 0.25);
   border-radius: 9px;
-  color: var(--text);
-  background: var(--surface-elevated);
+  color: #f1f5f9;
+  background: #0b111c;
 }
 
 .ticker-viewport {
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
-  padding: 10px 0;
+  padding: 10px;
+  mask-image: linear-gradient(to bottom, transparent, black 8%, black 92%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 8%, black 92%, transparent);
 }
 
 .ticker-track {
   display: flex;
-  width: max-content;
-  gap: 10px;
+  flex-direction: column;
+  width: 100%;
   animation: ticker-scroll 38s linear infinite;
 }
 
@@ -863,16 +931,23 @@ tr:last-child td {
 }
 
 @keyframes ticker-scroll {
-  to { transform: translateX(-50%); }
+  to { transform: translateY(-50%); }
 }
 
 .ticker-card {
-  width: 220px;
+  width: 100%;
+  flex-shrink: 0;
+  margin-bottom: 10px;
   padding: 12px;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(148, 163, 184, 0.22);
   border-radius: 10px;
-  background: var(--surface-elevated);
+  background: #0b111c;
+  color: #f1f5f9;
   text-align: left;
+}
+
+.ticker-card:hover {
+  border-color: rgba(56, 189, 248, 0.5);
 }
 
 .ticker-card-head,
@@ -885,7 +960,7 @@ tr:last-child td {
 
 .ticker-card-head strong {
   font-family: var(--font-jetbrains-mono);
-  color: var(--text);
+  color: #f1f5f9;
 }
 
 .ticker-industry {
@@ -893,8 +968,8 @@ tr:last-child td {
   overflow: hidden;
   text-overflow: ellipsis;
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
   padding: 3px 7px;
   font-size: 9px;
   white-space: nowrap;
@@ -902,7 +977,7 @@ tr:last-child td {
 
 .ticker-card-name {
   margin: 5px 0 8px;
-  color: var(--muted);
+  color: #94a3b8;
   font-size: 11px;
   white-space: nowrap;
   overflow: hidden;
@@ -911,7 +986,7 @@ tr:last-child td {
 
 .ticker-card-values {
   font-family: var(--font-jetbrains-mono);
-  color: var(--text);
+  color: #f1f5f9;
   font-size: 13px;
 }
 
@@ -927,7 +1002,9 @@ tr:last-child td {
     animation: none;
   }
   .ticker-viewport {
-    overflow-x: auto;
+    overflow-y: auto;
+    mask-image: none;
+    -webkit-mask-image: none;
   }
 }
 

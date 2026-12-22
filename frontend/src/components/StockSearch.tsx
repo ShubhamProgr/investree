@@ -104,7 +104,7 @@ export default function StockSearch({ onAdd }: Props) {
             placeholder="e.g. RELIANCE.NS, TCS.NS"
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}
-            className="pl-9 pr-3 w-full py-2 px-3 border border-glass-border rounded-lg bg-glass-bg text-text outline-none focus:border-cyan transition-colors backdrop-blur-sm"
+            className="pl-9 pr-3 w-full py-2 px-3 border border-glass-border rounded-lg bg-glass-bg text-text outline-none focus:border-cyan transition-colors"
           />
         </div>
       </div>
