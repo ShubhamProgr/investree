@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import time
 from datetime import UTC, datetime
 
 import pandas as pd
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 
-from . import __version__, analysis, market_data, portfolio
+from . import __version__, analysis, market_data, portfolio, sectors
 from . import storage as storage_mod
 from .config import Settings
 from .db import DatabaseError, get_db
@@ -57,6 +59,7 @@ def create_app(settings: Settings | None = None, db=None, storage=None) -> Flask
     app.config["SETTINGS"] = settings
     app.config["STORAGE"] = store
     app.config["DB"] = database
+    app.config["QUOTES_CACHE"] = {}
 
     @app.before_request
     def _protect_user_data():
@@ -82,6 +85,18 @@ def create_app(settings: Settings | None = None, db=None, storage=None) -> Flask
             for row in rows
         ]
 
+    def _prev_prices_for(storage, tickers: list[str]) -> dict[str, float]:
+        result = {}
+        for ticker in tickers:
+            try:
+                frame = market_data.load_raw(storage, ticker)
+                if frame is not None and len(frame) >= 2:
+                    close_col = "adj_close" if "adj_close" in frame.columns else "close"
+                    result[ticker] = float(frame.iloc[-2][close_col])
+            except Exception:
+                continue
+        return result
+
     def _portfolio_detail(portfolio_id: str):
         record = database.get_portfolio(portfolio_id)
         if not record:
@@ -91,11 +106,14 @@ def create_app(settings: Settings | None = None, db=None, storage=None) -> Flask
         tickers = [h.ticker for h in holdings]
         fallback = {h.ticker: h.entry_price for h in holdings}
         prices = _prices_for(store, tickers, fallback)
+        prev_prices = _prev_prices_for(store, tickers)
         cash = max(float(record.get("starting_cash") or 0) - sum(h.allocation for h in holdings), 0.0)
-        summary = portfolio.summarize(holdings, prices, cash=cash)
+        summary = portfolio.summarize(holdings, prices, cash=cash, prev_prices=prev_prices)
         id_by_ticker = {row["ticker"]: row["id"] for row in rows}
         for holding_row in summary["holdings"]:
             holding_row["id"] = id_by_ticker.get(holding_row["ticker"])
+            meta = sectors.get_stock_meta(holding_row["ticker"])
+            holding_row.update({key: meta[key] for key in ("symbol", "name", "industry")})
         summary["id"] = record["id"]
         summary["name"] = record["name"]
         summary["user_id"] = record["user_id"]
@@ -148,7 +166,71 @@ def create_app(settings: Settings | None = None, db=None, storage=None) -> Flask
         query = (request.args.get("q") or "").strip().upper()
         universe = settings.default_tickers
         matches = [ticker for ticker in universe if query in ticker.upper()]
-        return jsonify({"stocks": [{"ticker": ticker} for ticker in matches]})
+        stocks = []
+        for ticker in matches:
+            meta = sectors.get_stock_meta(ticker)
+            stocks.append(meta if ticker in sectors.TICKER_TO_INDUSTRY or ticker in sectors.STOCK_NAMES else {"ticker": ticker})
+        return jsonify({"stocks": stocks})
+
+    @app.get("/api/quotes")
+    def quotes():
+        industry = (request.args.get("industry") or "").strip()
+        cache_key = industry.lower() or "all"
+        cached = app.config["QUOTES_CACHE"].get(cache_key)
+        if cached and time.time() - cached["time"] < 60:
+            return jsonify(cached["payload"])
+
+        quote_rows = []
+        latest_dates = []
+        tickers = [
+            ticker for ticker in settings.default_tickers
+            if not industry
+            or industry.lower() == "all"
+            or sectors.get_stock_meta(ticker)["industry"] == industry
+        ]
+
+        def _quote(ticker: str):
+            meta = sectors.get_stock_meta(ticker)
+            try:
+                frame = market_data.load_raw(store, ticker)
+                if frame is None or frame.empty:
+                    return None
+                close_col = "adj_close" if "adj_close" in frame.columns else "close"
+                frame = frame.dropna(subset=[close_col]).tail(2)
+                if len(frame) < 1:
+                    return None
+                latest = float(frame.iloc[-1][close_col])
+                prev = float(frame.iloc[-2][close_col]) if len(frame) >= 2 else latest
+                if "date" in frame.columns:
+                    date_value = str(frame.iloc[-1]["date"])[:10]
+                else:
+                    date_value = str(frame.index[-1])[:10]
+            except Exception:
+                return None
+            change = latest - prev
+            return date_value, {
+                **meta,
+                "last_close": round(latest, 4),
+                "prev_close": round(prev, 4),
+                "day_change": round(change, 4),
+                "day_change_pct": round(change / prev, 6) if prev else 0.0,
+                "as_of_date": date_value,
+            }
+
+        with ThreadPoolExecutor(max_workers=min(10, max(1, len(tickers)))) as executor:
+            futures = [executor.submit(_quote, ticker) for ticker in tickers]
+            for future in as_completed(futures):
+                result = future.result()
+                if result:
+                    date_value, quote = result
+                    latest_dates.append(date_value)
+                    quote_rows.append(quote)
+
+        industries = sorted({sectors.get_stock_meta(t)["industry"] for t in settings.default_tickers})
+        as_of_date = max(latest_dates) if latest_dates else datetime.now(UTC).date().isoformat()
+        payload = {"as_of_date": as_of_date, "industries": industries, "quotes": quote_rows}
+        app.config["QUOTES_CACHE"][cache_key] = {"time": time.time(), "payload": payload}
+        return jsonify(payload)
 
     @app.get("/api/stocks/<ticker>/history")
     def stock_history(ticker: str):
@@ -267,8 +349,6 @@ def create_app(settings: Settings | None = None, db=None, storage=None) -> Flask
         if not record:
             return _error("Portfolio not found", 404)
         rows = database.get_holdings(portfolio_id)
-        if any(row["ticker"] == ticker for row in rows):
-            return _error(f"{ticker} is already in this portfolio")
         invested = sum(float(row["allocation"]) for row in rows)
         starting_cash = float(record.get("starting_cash") or 0)
         if starting_cash > 0 and invested + amount > starting_cash + 1e-9:
@@ -281,14 +361,26 @@ def create_app(settings: Settings | None = None, db=None, storage=None) -> Flask
             return _error(str(exc), 502)
         quantity = portfolio.compute_quantity(amount, price, bool(body.get("fractional", True)))
         try:
-            database.add_holding(
-                portfolio_id,
-                ticker,
-                amount,
-                price,
-                quantity,
-                datetime.now(UTC).date().isoformat(),
-            )
+            existing = next((row for row in rows if row["ticker"] == ticker), None)
+            if existing:
+                new_allocation = float(existing["allocation"]) + amount
+                old_quantity = float(existing["quantity"])
+                new_quantity = old_quantity + quantity
+                weighted_entry = (
+                    float(existing["allocation"]) * float(existing["entry_price"]) + amount * price
+                ) / new_allocation
+                database.update_holding(
+                    existing["id"], portfolio_id, new_allocation, weighted_entry, new_quantity
+                )
+            else:
+                database.add_holding(
+                    portfolio_id,
+                    ticker,
+                    amount,
+                    price,
+                    quantity,
+                    datetime.now(UTC).date().isoformat(),
+                )
         except DatabaseError as exc:
             return _error(str(exc), 502)
         return jsonify(_portfolio_detail(portfolio_id)), 201

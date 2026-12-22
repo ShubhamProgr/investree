@@ -11,6 +11,7 @@ interface ModalDrawerProps {
   children: React.ReactNode;
   closeOnEscape?: boolean;
   closeOnBackdropClick?: boolean;
+  size?: "sm" | "md" | "lg" | "xl";
 }
 
 export default function ModalDrawer({
@@ -20,7 +21,9 @@ export default function ModalDrawer({
   children,
   closeOnEscape = true,
   closeOnBackdropClick = true,
+  size = "md",
 }: ModalDrawerProps) {
+  const maxWidth = { sm: "max-w-md", md: "max-w-lg", lg: "max-w-3xl", xl: "max-w-5xl" }[size];
   const contentRef = useRef<HTMLDivElement>(null);
   const previousActive = useRef<HTMLElement | null>(null);
 
@@ -70,7 +73,7 @@ export default function ModalDrawer({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.98 }}
             transition={{ type: "spring", stiffness: 300, damping: 30 }}
-            className="fixed top-1/2 left-1/2 z-60 -translate-x-1/2 -translate-y-1/2 w-full max-w-lg p-0 rounded-2xl border border-glass-border bg-glass-bg-elevated shadow-[0_20px_60px_rgba(0,0,0,0.6)] outline-none"
+            className={`fixed top-1/2 left-1/2 z-60 -translate-x-1/2 -translate-y-1/2 w-full ${maxWidth} p-0 rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] shadow-[0_20px_60px_rgba(0,0,0,0.25)] outline-none`}
             role="dialog"
             aria-modal="true"
             aria-labelledby="modal-title"

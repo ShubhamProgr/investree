@@ -15,8 +15,8 @@ export default function Skeleton({ className, width = "100%", height = 16, radiu
       initial={{ opacity: 0.4 }}
       animate={{ opacity: [0.4, 0.8, 0.4] }}
       transition={{ duration: 1.5, repeat: Infinity, ease: "easeInOut" }}
-      className={`animate-pulse rounded-${radius} bg-[rgba(148,163,184,0.10)] border border-[rgba(148,163,184,0.12)] ${className || ""}`}
-      style={{ width, height }}
+      className={`animate-pulse bg-[var(--surface-elevated)] border border-[var(--border)] ${className || ""}`}
+      style={{ width, height, borderRadius: radius }}
     />
   );
 }

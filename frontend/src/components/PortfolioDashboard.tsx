@@ -13,14 +13,16 @@ import GlassCard from "@/components/ui/GlassCard";
 import PerformanceChart from "@/components/charts/PerformanceChart";
 import AllocationDonutChart from "@/components/charts/AllocationDonutChart";
 import StockSearch from "@/components/StockSearch";
+import HoldingsTable from "@/components/HoldingsTable";
 
 interface Props {
   portfolio: Portfolio;
   onChanged: (portfolio: Portfolio) => void;
   onDeleted: (id: string) => void;
+  onRefresh?: () => void;
 }
 
-export default function PortfolioDashboard({ portfolio, onChanged, onDeleted }: Props) {
+export default function PortfolioDashboard({ portfolio, onChanged, onDeleted, onRefresh }: Props) {
   const [pendingTicker, setPendingTicker] = useState<string | null>(null);
   const [amount, setAmount] = useState(10000);
   const [busy, setBusy] = useState(false);
@@ -40,6 +42,19 @@ export default function PortfolioDashboard({ portfolio, onChanged, onDeleted }: 
       });
       onChanged(updated);
       setPendingTicker(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add holding");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addHoldingFor(ticker: string, amount: number) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.addHolding(portfolio.id, { ticker, amount });
+      onChanged(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add holding");
     } finally {
@@ -91,7 +106,7 @@ export default function PortfolioDashboard({ portfolio, onChanged, onDeleted }: 
           <button className="btn danger small" onClick={requestDelete} disabled={busy}>
             <Trash2 size={16} strokeWidth={2} />
           </button>
-          <button className="btn ghost small" onClick={() => void window.location.reload()} disabled={busy}>
+          <button className="btn ghost small" onClick={() => onRefresh?.()} disabled={busy}>
             <RefreshCw size={16} strokeWidth={2} />
           </button>
         </div>
@@ -161,125 +176,14 @@ export default function PortfolioDashboard({ portfolio, onChanged, onDeleted }: 
         </section>
       </div>
 
-      <section className="panel flex flex-col h-full">
-        <div className="row between mb-4">
-          <div>
-            <h2 style={{ margin: 0, fontSize: 15 }}>Holdings</h2>
-            <p className="sub" style={{ margin: "2px 0 0" }}>
-              Entry and latest prices use the adjusted close.
-            </p>
-          </div>
-        </div>
-
-        <AnimatePresence>
-          {portfolio.holdings.length === 0 ? (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="empty"
-            >
-              No holdings yet. Add a stock below.
-            </motion.div>
-          ) : (
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 10 }}
-              className="overflow-x-auto"
-            >
-              <table>
-                <thead>
-                  <tr>
-                    <th>Ticker</th>
-                    <th className="right">Allocated</th>
-                    <th className="right">Entry</th>
-                    <th className="right">Qty</th>
-                    <th className="right">Latest</th>
-                    <th className="right">Value</th>
-                    <th className="right">P/L</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {portfolio.holdings.map((holding, index) => {
-                    const gain = (holding.profit_loss ?? 0) >= 0;
-                    return (
-                        <motion.tr
-                          key={holding.id ?? holding.ticker}
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ delay: index * 0.03 }}
-                          exit={{ opacity: 0, y: 10 }}
-                      >
-                        <td className="ticker">{holding.ticker}</td>
-                        <td className="right tabular-nums font-mono">{currency(holding.allocation)}</td>
-                        <td className="right tabular-nums font-mono">{currency(holding.entry_price)}</td>
-                        <td className="right tabular-nums font-mono">
-                          {holding.quantity.toFixed(4)}
-                        </td>
-                        <td className="right tabular-nums font-mono">
-                          {currency(holding.latest_price ?? 0)}
-                        </td>
-                        <td className="right tabular-nums font-mono">
-                          {currency(holding.current_value ?? 0)}
-                        </td>
-                        <td className={`right ${gain ? "pos" : "neg"}`}>
-                          {signedCurrency(holding.profit_loss)}
-                          <br />
-                          <span style={{ fontSize: 11 }}>{percent(holding.profit_loss_pct)}</span>
-                        </td>
-                        <td className="right">
-                          <button
-                            className="btn danger small"
-                            onClick={() => removeHolding(holding.id)}
-                            disabled={busy}
-                          >
-                            Remove
-                          </button>
-                        </td>
-                      </motion.tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <div style={{ marginTop: 18, borderTop: "1px solid var(--glass-border)", paddingTop: 16 }}>
-          <div className="grid two">
-            <StockSearch onAdd={setPendingTicker} />
-            <div>
-              {pendingTicker ? (
-                <>
-                  <label htmlFor="add-amount">Amount to allocate to {pendingTicker}</label>
-                  <input
-                    id="add-amount"
-                    type="number"
-                    min={1}
-                    value={amount}
-                    onChange={(event) => setAmount(Number(event.target.value))}
-                  />
-                  <div className="row" style={{ marginTop: 10 }}>
-                    <button className="btn primary" onClick={addHolding} disabled={busy}>
-                      Add holding
-                    </button>
-                    <button className="btn ghost" onClick={() => setPendingTicker(null)}>
-                      Cancel
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <p className="sub" style={{ marginTop: 8 }}>
-                  Select a stock to add another holding. Available cash:{" "}
-                  <span className="tabular-nums font-mono">{currency(portfolio.cash)}</span>.
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      </section>
+      <HoldingsTable
+        portfolio={portfolio}
+        busy={busy}
+        onAdd={async (ticker, amount) => {
+          await addHoldingFor(ticker, amount);
+        }}
+        onRemove={removeHolding}
+      />
 
       <ModalDrawer
         open={deleteOpen}

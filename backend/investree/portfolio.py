@@ -28,6 +28,9 @@ class Holding:
     entry_price: float
     quantity: float
     latest_price: float | None = None
+    prev_close: float | None = None
+    name: str | None = None
+    industry: str | None = None
 
     @property
     def cost_basis(self) -> float:
@@ -54,6 +57,12 @@ class Holding:
             "current_value": value,
             "profit_loss": pnl,
             "profit_loss_pct": pnl_pct,
+            "prev_close": None if self.prev_close is None else round(self.prev_close, 4),
+            "day_change": None if value is None or self.prev_close is None else round((self.latest_price - self.prev_close) * self.quantity, 2),
+            "day_change_pct": None if self.latest_price is None or self.prev_close in (None, 0) else round((self.latest_price - self.prev_close) / self.prev_close, 6),
+            "weight": None,
+            "name": self.name,
+            "industry": self.industry,
         }
 
 
@@ -109,7 +118,12 @@ def summarize(
     holdings: Iterable[Holding],
     latest_prices: Mapping[str, float],
     cash: float = 0.0,
+    prev_prices: Mapping[str, float] | None = None,
 ) -> dict:
+    prev_prices = prev_prices or {}
+    for holding in holdings:
+        if holding.ticker in prev_prices:
+            holding.prev_close = float(prev_prices[holding.ticker])
     holdings = value_holdings(holdings, latest_prices)
     rows = [h.to_dict() for h in holdings]
     holdings_value = sum(r["current_value"] or 0.0 for r in rows)
@@ -118,10 +132,20 @@ def summarize(
     pnl = round(holdings_value - total_cost, 2)
     pnl_pct = round(pnl / total_cost, 6) if total_cost else 0.0
     weights = {}
+    weight_rows = {}
     if holdings_value > 0:
         for row in rows:
             value = row["current_value"] or 0.0
             weights[row["ticker"]] = round(value / holdings_value, 6)
+    for row in rows:
+        row["weight"] = round((row["current_value"] or 0.0) / total_value, 6) if total_value else 0.0
+        weight_rows[row["ticker"]] = row["weight"]
+    portfolio_day_change = round(sum(r["day_change"] or 0.0 for r in rows), 2)
+    portfolio_prev_value = sum(
+        (r["prev_close"] or r["latest_price"] or 0.0) * h.quantity
+        for h, r in zip([h for h in holdings], rows)
+    ) + cash
+    portfolio_day_change_pct = round(portfolio_day_change / portfolio_prev_value, 6) if portfolio_prev_value else 0.0
     return {
         "holdings": rows,
         "holdings_value": round(holdings_value, 2),
@@ -131,6 +155,9 @@ def summarize(
         "profit_loss": pnl,
         "profit_loss_pct": pnl_pct,
         "weights": weights,
+        "weight": weight_rows,
+        "day_change": portfolio_day_change,
+        "day_change_pct": portfolio_day_change_pct,
     }
 
 

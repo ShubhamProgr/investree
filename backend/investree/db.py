@@ -164,6 +164,23 @@ class SQLiteDB:
             self._conn.execute("DELETE FROM holdings WHERE id = ?", (holding_id,))
         self._conn.commit()
 
+    def update_holding(
+        self,
+        holding_id: str,
+        portfolio_id: str,
+        allocation: float,
+        entry_price: float,
+        quantity: float,
+    ) -> dict:
+        self._conn.execute(
+            """UPDATE holdings SET allocation = ?, entry_price = ?, quantity = ?
+               WHERE id = ? AND portfolio_id = ?""",
+            (float(allocation), float(entry_price), float(quantity), holding_id, portfolio_id),
+        )
+        self._conn.commit()
+        row = self._conn.execute("SELECT * FROM holdings WHERE id = ?", (holding_id,)).fetchone()
+        return _row_to_dict(row) if row else {}
+
     def get_holdings(self, portfolio_id: str) -> list[dict]:
         rows = self._conn.execute(
             "SELECT * FROM holdings WHERE portfolio_id = ? ORDER BY created_at ASC", (portfolio_id,)
@@ -305,6 +322,23 @@ class SupabaseDB:
         if portfolio_id:
             params["portfolio_id"] = f"eq.{portfolio_id}"
         self._request("DELETE", "holdings", params)
+
+    def update_holding(
+        self,
+        holding_id: str,
+        portfolio_id: str,
+        allocation: float,
+        entry_price: float,
+        quantity: float,
+    ) -> dict:
+        rows = self._request(
+            "PATCH",
+            "holdings",
+            {"id": f"eq.{holding_id}", "portfolio_id": f"eq.{portfolio_id}"},
+            json={"allocation": float(allocation), "entry_price": float(entry_price), "quantity": float(quantity)},
+            prefer="return=representation",
+        )
+        return rows[0] if rows else {}
 
     def get_holdings(self, portfolio_id: str) -> list[dict]:
         return (

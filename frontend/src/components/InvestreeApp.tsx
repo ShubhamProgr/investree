@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { MotionConfig } from "framer-motion";
-import { Plus, Search } from "lucide-react";
+import { Plus } from "lucide-react";
 
 import {
   api,
@@ -12,9 +12,8 @@ import {
   type PredictionsResponse,
 } from "@/lib/api";
 
-import AmbientBackground from "@/components/ui/AmbientBackground";
-import Sidebar from "@/components/layout/Sidebar";
 import Topbar from "@/components/layout/Topbar";
+import MarketTickerScreen from "@/components/MarketTickerScreen";
 import ModalDrawer from "@/components/ui/ModalDrawer";
 import StockSearch from "@/components/StockSearch";
 import StockHistoryChart from "@/components/charts/StockHistoryChart";
@@ -23,6 +22,7 @@ import PortfolioBuilder from "@/components/PortfolioBuilder";
 import PortfolioDashboard from "@/components/PortfolioDashboard";
 import PredictionPanel from "@/components/PredictionPanel";
 import { ToastProvider } from "@/components/ui/ToastProvider";
+import BackgroundVideo from "@/components/ui/BackgroundVideo";
 
 type Tab = "portfolio" | "predictions" | "diversification";
 
@@ -34,21 +34,17 @@ interface PortfolioRef {
 }
 
 const PRESET_BASKETS: Record<string, string> = {
-  "Nifty IT": "TCS.NS, INFY.NS, HCLTECH.NS, WIPRO.NS, TECHM.NS",
+  "NIFTY IT": "TCS.NS, INFY.NS, HCLTECH.NS, WIPRO.NS, TECHM.NS",
   "Banking & Finance": "HDFCBANK.NS, ICICIBANK.NS, KOTAKBANK.NS, AXISBANK.NS, SBIN.NS",
-  "US Tech": "AAPL, MSFT, GOOGL, AMZN, NVDA",
+  "Energy & Power": "RELIANCE.NS, ONGC.NS, NTPC.NS, POWERGRID.NS, COALINDIA.NS",
+  "Pharma": "SUNPHARMA.NS, DRREDDY.NS, CIPLA.NS, DIVISLAB.NS, APOLLOHOSP.NS",
 };
 
 export default function InvestreeApp() {
   const [userId, setUserId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("portfolio");
-  const [health, setHealth] = useState<{ storage: string; database: string } | null>(null);
-  const [healthError, setHealthError] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [builderOpen, setBuilderOpen] = useState(false);
   const [stockExplorerOpen, setStockExplorerOpen] = useState(false);
-  const [stockSearchQuery, setStockSearchQuery] = useState("");
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
   const [stockRecords, setStockRecords] = useState<HistoryRecord[] | null>(null);
   const [stockLoading, setStockLoading] = useState(false);
@@ -91,10 +87,6 @@ export default function InvestreeApp() {
       window.localStorage.setItem(USER_KEY, id);
     }
     setUserId(id);
-    api
-      .health()
-      .then(setHealth)
-      .catch(() => setHealthError(true));
   }, []);
 
   useEffect(() => {
@@ -123,6 +115,12 @@ export default function InvestreeApp() {
       setPredictionsLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (tab === "predictions" && !predictions && !predictionsLoading) {
+      void refreshPredictions();
+    }
+  }, [tab, predictions, predictionsLoading, refreshPredictions]);
 
   const runCorrelation = useCallback(async (raw: string) => {
     const tickers = raw
@@ -170,15 +168,6 @@ export default function InvestreeApp() {
     }
   }
 
-  function openDiversification() {
-    if (active && active.holdings.length >= 2) {
-      const tickers = active.holdings.map((holding) => holding.ticker).join(", ");
-      setDivInput(tickers);
-      void runCorrelation(tickers);
-    }
-    setTab("diversification");
-  }
-
   const useActivePortfolio = () => {
     if (!active || active.holdings.length < 2) return;
     const tickers = active.holdings.map((holding) => holding.ticker).join(", ");
@@ -190,11 +179,6 @@ export default function InvestreeApp() {
   const fillPreset = (tickers: string) => {
     setDivInput(tickers);
     setTab("diversification");
-  };
-
-  const openStockExplorer = () => {
-    setStockExplorerOpen(true);
-    setMobileOpen(false);
   };
 
   const fetchStockHistory = useCallback(async (ticker: string) => {
@@ -216,36 +200,42 @@ export default function InvestreeApp() {
     <MotionConfig reducedMotion="user">
       <ToastProvider>
         <div className="app">
-          <AmbientBackground />
-
-          <Sidebar
-            tab={tab}
-            setTab={setTab}
-            collapsed={collapsed}
-            setCollapsed={setCollapsed}
-            mobileOpen={mobileOpen}
-            setMobileOpen={setMobileOpen}
-          />
-
-          <div className={`app-main ${collapsed ? "sidebar-collapsed" : ""}`}>
+          <BackgroundVideo />
+          <div className="app-main">
             <Topbar
-              openMobileDrawer={() => setMobileOpen(true)}
-              onOpenStockExplorer={openStockExplorer}
-              portfolios={portfolios}
-              activeId={active?.id ?? null}
-              onSelectPortfolio={(id) => void loadPortfolio(id)}
-              onNewPortfolio={() => {
-                setMobileOpen(false);
-                setBuilderOpen(true);
-              }}
-              userId={userId}
+              tab={tab}
+              setTab={setTab}
+              hasPortfolios={portfolios.length > 0}
+              onNewPortfolio={() => setBuilderOpen(true)}
             />
 
             <div className="container">
               {error ? <div className="error">{error}</div> : null}
 
               {tab === "portfolio" ? (
+                <>
+                  <MarketTickerScreen
+                    onSelectStock={(ticker) => {
+                      setStockExplorerOpen(true);
+                      void fetchStockHistory(ticker);
+                    }}
+                  />
+                  <div className="ticker-action-row">
+                    <button className="btn primary" onClick={() => setBuilderOpen(true)}>
+                      <Plus size={16} /> Create your paper portfolio
+                    </button>
+                    {portfolios.length > 0 ? (
+                      <button className="btn ghost" onClick={() => setTab("diversification")}>
+                        Explore diversification
+                      </button>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
+
+              {tab === "portfolio" ? (
                 <div className="grid" style={{ gap: 20 }}>
+
                   {portfolios.length > 0 ? (
                     <div className="panel">
                       <div className="row between">
@@ -274,7 +264,12 @@ export default function InvestreeApp() {
                       <span className="spin" /> <span className="muted">Loading portfolio…</span>
                     </div>
                   ) : active ? (
-                    <PortfolioDashboard portfolio={active} onChanged={handleChanged} onDeleted={handleDeleted} />
+                    <PortfolioDashboard
+                      portfolio={active}
+                      onChanged={handleChanged}
+                      onDeleted={handleDeleted}
+                      onRefresh={() => void loadPortfolio(active.id)}
+                    />
                   ) : null}
 
                   {!portfolios.length && !loadingPortfolio && !active ? (
@@ -400,6 +395,7 @@ export default function InvestreeApp() {
             open={builderOpen}
             onClose={() => setBuilderOpen(false)}
             title="Build a virtual portfolio"
+            size="lg"
           >
             <PortfolioBuilder userId={userId!} onCreated={handleCreated} />
           </ModalDrawer>
@@ -407,7 +403,8 @@ export default function InvestreeApp() {
           <ModalDrawer
             open={stockExplorerOpen}
             onClose={() => setStockExplorerOpen(false)}
-            title="Stock explorer — S3 price history"
+            title="Stock explorer — NSE price history"
+            size="xl"
           >
             <div className="flex flex-col h-full">
               <div className="mb-4">
@@ -418,7 +415,7 @@ export default function InvestreeApp() {
               ) : null}
               {stockLoading ? (
                 <div className="flex-1 flex flex-col items-center justify-center py-10">
-                  <span className="spin" /> <span className="ml-2 muted">Loading history from S3…</span>
+                  <span className="spin" /> <span className="ml-2 muted">Loading price history…</span>
                 </div>
               ) : selectedTicker && stockRecords ? (
                 <div className="flex-1">
@@ -429,7 +426,7 @@ export default function InvestreeApp() {
                 </div>
               ) : (
                 <div className="flex-1 flex flex-col items-center justify-center py-10">
-                  <div className="empty">Search for a ticker to view its S3-stored price history.</div>
+                  <div className="empty">Search for a ticker to view its NSE price history.</div>
                 </div>
               )}
             </div>

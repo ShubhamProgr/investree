@@ -22,18 +22,15 @@ export default function AnimatedNumber({
   const motionValue = useMotionValue(value);
   const spring = useSpring(motionValue, { damping: 22, stiffness: 300 });
 
-  const formatted = useRef<string>("");
-  const previous = useRef(value);
+  const spanRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
+    motionValue.set(value);
     const unsubscribe = spring.on("change", (latest) => {
-      const target = formatValue(latest);
-      if (target !== formatted.current) {
-        formatted.current = target;
-      }
+      if (spanRef.current) spanRef.current.textContent = formatValue(latest);
     });
     return () => unsubscribe();
-  }, [spring, format, digits]);
+  }, [motionValue, spring, value, format, digits]);
 
   const display = formatValue(value);
 
@@ -46,5 +43,5 @@ export default function AnimatedNumber({
     return `${prefix ?? ""}${base}${suffix ?? ""}`;
   }
 
-  return <span className="tabular-nums font-mono">{display}</span>;
+  return <span ref={spanRef} className="tabular-nums font-mono">{display}</span>;
 }

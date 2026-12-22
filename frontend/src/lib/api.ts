@@ -10,6 +10,27 @@ const API_KEY = process.env.NEXT_PUBLIC_API_KEY || "";
 
 export interface Stock {
   ticker: string;
+  symbol?: string;
+  name?: string;
+  industry?: string;
+}
+
+export interface Quote {
+  ticker: string;
+  symbol: string;
+  name: string;
+  industry: string;
+  last_close: number;
+  prev_close: number;
+  day_change: number;
+  day_change_pct: number;
+  as_of_date: string;
+}
+
+export interface QuotesResponse {
+  as_of_date: string;
+  industries: string[];
+  quotes: Quote[];
 }
 
 export interface HistoryRecord {
@@ -56,6 +77,13 @@ export interface Holding {
   current_value: number | null;
   profit_loss: number | null;
   profit_loss_pct: number | null;
+  prev_close?: number | null;
+  day_change?: number | null;
+  day_change_pct?: number | null;
+  weight?: number;
+  name?: string;
+  industry?: string;
+  symbol?: string;
 }
 
 export interface HistoryPoint {
@@ -78,6 +106,9 @@ export interface Portfolio {
   profit_loss: number;
   profit_loss_pct: number;
   weights: Record<string, number>;
+  day_change?: number;
+  day_change_pct?: number;
+  weight?: Record<string, number>;
   history: HistoryPoint[];
 }
 
@@ -127,10 +158,19 @@ export const api = {
     request<{ stocks: Stock[] }>(`/api/stocks?q=${encodeURIComponent(query)}`),
 
   history: (ticker: string, period = "1y") => {
-    const path = `/api/stocks/${encodeURIComponent(ticker)}/history?period=${period}`;
+    const path = AWS_API_BASE
+      ? `/history?ticker=${encodeURIComponent(ticker)}&period=${period}`
+      : `/api/stocks/${encodeURIComponent(ticker)}/history?period=${period}`;
     return AWS_API_BASE
       ? request<{ ticker: string; records: HistoryRecord[] }>(path, undefined, AWS_API_BASE)
       : request<{ ticker: string; records: HistoryRecord[] }>(path);
+  },
+
+  quotes: (industry?: string) => {
+    const suffix = industry ? `?industry=${encodeURIComponent(industry)}` : "";
+    return AWS_API_BASE
+      ? request<QuotesResponse>(`/quotes${suffix}`, undefined, AWS_API_BASE)
+      : request<QuotesResponse>(`/api/quotes${suffix}`);
   },
 
   predictions: (date?: string) => {

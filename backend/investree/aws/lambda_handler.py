@@ -12,7 +12,7 @@ import json
 import logging
 from datetime import UTC, datetime
 
-from .. import analysis, market_data
+from .. import analysis, market_data, sectors
 from .. import storage as storage_mod
 from ..config import Settings
 from ..jobs.refresh import run_refresh
@@ -109,7 +109,46 @@ def api_handler(event: dict | None = None, context=None) -> dict:
         if path.endswith("/stocks"):
             q = (query.get("q") or "").upper()
             matches = [t for t in settings.default_tickers if q in t.upper()]
-            return _response(200, {"stocks": [{"ticker": t} for t in matches]})
+            stocks = []
+            for ticker in matches:
+                meta = sectors.get_stock_meta(ticker)
+                stocks.append(meta if ticker in sectors.TICKER_TO_INDUSTRY or ticker in sectors.STOCK_NAMES else {"ticker": ticker})
+            return _response(200, {"stocks": stocks})
+
+        if path.endswith("/quotes"):
+            industry = (query.get("industry") or "").strip()
+            quotes = []
+            dates = []
+            for ticker in settings.default_tickers:
+                meta = sectors.get_stock_meta(ticker)
+                if industry and meta["industry"] != industry:
+                    continue
+                frame = market_data.load_raw(storage, ticker)
+                if frame is None or frame.empty:
+                    continue
+                close_col = "adj_close" if "adj_close" in frame.columns else "close"
+                frame = frame.dropna(subset=[close_col]).tail(2)
+                latest = float(frame.iloc[-1][close_col])
+                prev = float(frame.iloc[-2][close_col]) if len(frame) >= 2 else latest
+                date_value = str(frame.index[-1])[:10]
+                if "date" in frame.columns:
+                    date_value = str(frame.iloc[-1]["date"])[:10]
+                dates.append(date_value)
+                change = latest - prev
+                quotes.append({
+                    **meta,
+                    "last_close": round(latest, 4),
+                    "prev_close": round(prev, 4),
+                    "day_change": round(change, 4),
+                    "day_change_pct": round(change / prev, 6) if prev else 0.0,
+                    "as_of_date": date_value,
+                })
+            industries = sorted({sectors.get_stock_meta(t)["industry"] for t in settings.default_tickers})
+            return _response(200, {
+                "as_of_date": max(dates) if dates else datetime.now(UTC).date().isoformat(),
+                "industries": industries,
+                "quotes": quotes,
+            })
 
         if path.endswith("/history"):
             ticker = (query.get("ticker") or "").upper()

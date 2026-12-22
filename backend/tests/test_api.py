@@ -32,6 +32,28 @@ def test_health_and_stock_search(tmp_path, seeded_storage):
     assert len(history["records"]) > 100
 
 
+def test_quotes_and_nse_stock_metadata(tmp_path, seeded_storage):
+    from investree.sectors import get_stock_meta
+
+    meta = get_stock_meta("RELIANCE.NS")
+    assert meta["symbol"] == "RELIANCE"
+    assert meta["industry"] == "Energy & Power"
+
+    settings = Settings(
+        use_local_storage=True,
+        local_data_dir=tmp_path / "data",
+        sqlite_path=tmp_path / "quotes.db",
+        default_tickers=["RELIANCE.NS"],
+    )
+    db = SQLiteDB(tmp_path / "quotes.db")
+    app = create_app(settings, db=db, storage=seeded_storage)
+    client = app.test_client()
+    response = client.get("/api/quotes?industry=Energy%20%26%20Power")
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["industries"] == ["Energy & Power"]
+
+
 def test_portfolio_flow(tmp_path, seeded_storage):
     client = _client(tmp_path, seeded_storage)
     created = client.post(
@@ -104,3 +126,24 @@ def test_invalid_portfolio_input(tmp_path, seeded_storage):
         json={"user_id": "user-1", "starting_cash": 100, "allocations": [{"ticker": "AAA", "amount": 200}]},
     )
     assert response.status_code == 400
+
+
+def test_existing_holding_top_up_merges(tmp_path, seeded_storage):
+    client = _client(tmp_path, seeded_storage)
+    created = client.post(
+        "/api/portfolios",
+        json={
+            "user_id": "top-up-user",
+            "starting_cash": 1000,
+            "allocations": [{"ticker": "AAA", "amount": 400}],
+        },
+    )
+    portfolio_id = created.get_json()["id"]
+    topped = client.post(
+        f"/api/portfolios/{portfolio_id}/holdings",
+        json={"ticker": "AAA", "amount": 100},
+    )
+    assert topped.status_code == 201
+    detail = topped.get_json()
+    assert len(detail["holdings"]) == 1
+    assert detail["holdings"][0]["allocation"] == 500

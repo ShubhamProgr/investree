@@ -35,6 +35,21 @@ def test_summarize_known_prices():
     assert summary["weights"]["AAA"] == pytest.approx(440 / 920, rel=1e-4)
 
 
+def test_summarize_day_change_and_weight():
+    holdings = portfolio.build_holdings([{"ticker": "AAA", "amount": 400}], {"AAA": 100})
+    summary = portfolio.summarize(
+        holdings,
+        {"AAA": 110},
+        cash=100,
+        prev_prices={"AAA": 100},
+    )
+    holding = summary["holdings"][0]
+    assert holding["day_change"] == pytest.approx(40)
+    assert holding["day_change_pct"] == pytest.approx(0.1)
+    assert holding["weight"] == pytest.approx(440 / 540)
+    assert summary["day_change"] == pytest.approx(40)
+
+
 def test_portfolio_history_values():
     holdings = portfolio.build_holdings([{"ticker": "AAA", "amount": 100}], {"AAA": 10})
     prices = pd.Series([10.0, 11.0, 12.0], index=pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03"]))
