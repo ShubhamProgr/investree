@@ -1,15 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LayoutDashboard, Activity, Maximize2, Plus, Moon, Sun, ExternalLink } from "lucide-react";
+import {
+  LayoutDashboard,
+  Activity,
+  Maximize2,
+  PlusCircle,
+  Moon,
+  Sun,
+  ExternalLink,
+} from "lucide-react";
 
 import { api } from "@/lib/api";
 import { useTheme } from "@/components/ThemeProvider";
 
-type Tab = "portfolio" | "predictions" | "diversification";
+type Tab = "portfolio" | "create" | "predictions" | "diversification";
 
 const NAV_ITEMS: Array<{ id: Tab; label: string; icon: typeof LayoutDashboard }> = [
   { id: "portfolio", label: "Portfolio", icon: LayoutDashboard },
+  { id: "create", label: "Create Portfolio", icon: PlusCircle },
   { id: "predictions", label: "Predictions", icon: Activity },
   { id: "diversification", label: "Diversification", icon: Maximize2 },
 ];
@@ -17,11 +26,9 @@ const NAV_ITEMS: Array<{ id: Tab; label: string; icon: typeof LayoutDashboard }>
 interface TopbarProps {
   tab: Tab;
   setTab: (tab: Tab) => void;
-  onNewPortfolio?: () => void;
-  hasPortfolios?: boolean;
 }
 
-export default function Topbar({ tab, setTab, onNewPortfolio, hasPortfolios }: TopbarProps) {
+export default function Topbar({ tab, setTab }: TopbarProps) {
   const { theme, toggleTheme } = useTheme();
   const [healthError, setHealthError] = useState(false);
   const [connecting, setConnecting] = useState(true);
@@ -91,11 +98,6 @@ export default function Topbar({ tab, setTab, onNewPortfolio, hasPortfolios }: T
         </nav>
 
         <div className="flex items-center justify-end gap-2">
-          {hasPortfolios ? (
-            <button className="btn ghost small flex items-center gap-2" onClick={onNewPortfolio}>
-              <Plus size={15} /> New portfolio
-            </button>
-          ) : null}
           <button
             className="btn ghost small"
             onClick={toggleTheme}

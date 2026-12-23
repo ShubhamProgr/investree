@@ -42,3 +42,21 @@ export function signedPercent(value: number | null | undefined): string {
   const pct = value * 100;
   return `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
 }
+
+export function compactMarketCap(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  const absolute = Math.abs(value);
+  const sign = value < 0 ? "-" : "";
+  if (absolute >= 1e12) return `${sign}₹${(absolute / 1e12).toFixed(1)}L Cr`;
+  if (absolute >= 1e7) {
+    return `${sign}₹${Math.round(absolute / 1e7).toLocaleString("en-IN")} Cr`;
+  }
+  if (absolute >= 1e5) return `${sign}₹${(absolute / 1e5).toFixed(1)}L`;
+  if (absolute >= 1e3) return `${sign}₹${(absolute / 1e3).toFixed(1)}K`;
+  return currency(value);
+}
+
+export function formatRatio(value: number | null | undefined, digits = 2): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  return value.toFixed(digits);
+}

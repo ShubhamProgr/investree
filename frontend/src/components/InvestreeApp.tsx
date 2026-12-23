@@ -17,13 +17,14 @@ import ModalDrawer from "@/components/ui/ModalDrawer";
 import StockSearch from "@/components/StockSearch";
 import StockHistoryChart from "@/components/charts/StockHistoryChart";
 import CorrelationHeatmap from "@/components/charts/CorrelationHeatmap";
-import PortfolioBuilder from "@/components/PortfolioBuilder";
+import CreatePortfolioView from "@/components/builder/CreatePortfolioView";
 import PortfolioDashboard from "@/components/PortfolioDashboard";
 import PredictionPanel from "@/components/PredictionPanel";
+import EmptyState from "@/components/ui/EmptyState";
 import { ToastProvider } from "@/components/ui/ToastProvider";
 import BackgroundImage from "@/components/ui/BackgroundImage";
 
-type Tab = "portfolio" | "predictions" | "diversification";
+type Tab = "portfolio" | "create" | "predictions" | "diversification";
 
 const USER_KEY = "investree_user_id";
 
@@ -42,7 +43,6 @@ const PRESET_BASKETS: Record<string, string> = {
 export default function InvestreeApp() {
   const [userId, setUserId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("portfolio");
-  const [builderOpen, setBuilderOpen] = useState(false);
   const [stockExplorerOpen, setStockExplorerOpen] = useState(false);
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
   const [stockRecords, setStockRecords] = useState<HistoryRecord[] | null>(null);
@@ -146,7 +146,6 @@ export default function InvestreeApp() {
     setPortfolios((current) => [{ id: portfolio.id, name: portfolio.name }, ...current]);
     setActive(portfolio);
     setTab("portfolio");
-    setBuilderOpen(false);
   }
 
   function handleChanged(portfolio: Portfolio) {
@@ -201,14 +200,17 @@ export default function InvestreeApp() {
         <div className="app">
           <BackgroundImage />
           <div className="app-main">
-            <Topbar
-              tab={tab}
-              setTab={setTab}
-              hasPortfolios={portfolios.length > 0}
-              onNewPortfolio={() => setBuilderOpen(true)}
-            />
+            <Topbar tab={tab} setTab={setTab} />
 
-            <div className={`container ${tab === "portfolio" ? "container-portfolio" : ""}`}>
+            <div
+              className={`container ${
+                tab === "portfolio"
+                  ? "container-portfolio"
+                  : tab === "create"
+                    ? "container-builder"
+                    : ""
+              }`}
+            >
               {error ? <div className="error">{error}</div> : null}
 
               {tab === "portfolio" ? (
@@ -266,6 +268,15 @@ export default function InvestreeApp() {
                           onDeleted={handleDeleted}
                           onRefresh={() => void loadPortfolio(active.id)}
                         />
+                      ) : portfolios.length === 0 ? (
+                        <div className="panel">
+                          <EmptyState
+                            title="No portfolios yet"
+                            description="Build your first virtual portfolio with live stock research, risk probability, and combined NumPy risk metrics."
+                            actionLabel="Create your first portfolio"
+                            onAction={() => setTab("create")}
+                          />
+                        </div>
                       ) : null}
                     </div>
                   </div>
@@ -279,6 +290,12 @@ export default function InvestreeApp() {
                     />
                   </aside>
                 </div>
+              ) : null}
+
+              {tab === "create" ? (
+                userId ? (
+                  <CreatePortfolioView userId={userId} onCreated={handleCreated} />
+                ) : null
               ) : null}
 
               {tab === "predictions" ? (
@@ -377,15 +394,6 @@ export default function InvestreeApp() {
               ) : null}
             </div>
           </div>
-
-          <ModalDrawer
-            open={builderOpen}
-            onClose={() => setBuilderOpen(false)}
-            title="Build a virtual portfolio"
-            size="lg"
-          >
-            <PortfolioBuilder userId={userId!} onCreated={handleCreated} />
-          </ModalDrawer>
 
           <ModalDrawer
             open={stockExplorerOpen}

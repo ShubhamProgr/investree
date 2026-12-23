@@ -112,6 +112,153 @@ export interface Portfolio {
   history: HistoryPoint[];
 }
 
+export type RiskHorizon = "5d" | "1m" | "1y";
+
+export interface StockFundamentals {
+  market_cap: number | null;
+  pe_ratio: number | null;
+  week_52_high: number | null;
+  week_52_low: number | null;
+  beta: number | null;
+  dividend_yield: number | null;
+  currency?: string | null;
+  fetched_at?: string | null;
+}
+
+export interface StockRiskBreakdown {
+  risk_probability: number | null;
+  statistical_loss_prob: number | null;
+  ml_probability_down: number | null;
+  ml_weight: number;
+  empirical_loss_prob: number | null;
+  method: string;
+  risk_tier: string;
+}
+
+export interface StockStats {
+  annualised_volatility: number | null;
+  return_1y: number | null;
+  max_drawdown: number | null;
+  sharpe_ratio: number | null;
+  observations: number;
+}
+
+export interface StockPredictionSnapshot {
+  predicted_direction: "up" | "down" | null;
+  probability_up: number | null;
+  probability_down: number | null;
+  horizon_days: number | null;
+  as_of_date: string | null;
+}
+
+export interface StockCatalogItem {
+  ticker: string;
+  symbol: string;
+  name: string;
+  industry: string;
+  last_close: number | null;
+  prev_close: number | null;
+  day_change: number | null;
+  day_change_pct: number | null;
+  as_of_date: string | null;
+  has_history?: boolean;
+  fundamentals: StockFundamentals | null;
+  stats: StockStats | null;
+  prediction: StockPredictionSnapshot | null;
+  risk: StockRiskBreakdown | null;
+}
+
+export interface StockCatalogResponse {
+  horizon: RiskHorizon;
+  horizon_days: number;
+  as_of_date: string;
+  industries: string[];
+  stocks: StockCatalogItem[];
+}
+
+export interface PortfolioRiskPreview {
+  horizon: RiskHorizon;
+  horizon_days: number;
+  total_allocated: number;
+  starting_cash: number;
+  unused_cash: number;
+  cash_weight: number;
+  observations: number;
+  low_sample_warning: boolean;
+  risk_tier: string;
+  volatility: {
+    daily: number;
+    horizon: number;
+    annualised: number;
+    weighted_avg_individual_annualised: number;
+  };
+  returns: {
+    expected_horizon: number;
+    expected_annualised: number;
+    sharpe_ratio: number | null;
+  };
+  loss_probability: {
+    combined: number;
+    method: string;
+    parametric: number;
+    monte_carlo: number;
+    ml_weighted_down: number | null;
+    ml_weight: number;
+    ml_coverage: number;
+    simulations: number;
+  };
+  var_95: {
+    horizon_pct: number;
+    horizon_amount: number;
+    parametric_pct: number;
+  };
+  cvar_95: {
+    horizon_pct: number;
+    horizon_amount: number;
+    parametric_pct: number;
+  };
+  diversification: {
+    benefit_abs: number;
+    benefit_pct: number;
+    ratio: number | null;
+    average_pairwise_correlation: number | null;
+    high_correlation_pairs: { a: string; b: string; correlation: number }[];
+    correlation_matrix?: {
+      tickers: string[];
+      matrix: (number | null)[][];
+    };
+  };
+  concentration: {
+    hhi: number;
+    top_weight: number;
+    effective_holdings: number;
+    warning: boolean;
+  };
+  holdings: {
+    ticker: string;
+    amount: number;
+    weight: number;
+    annualised_volatility: number;
+    individual_volatility?: number;
+    risk_probability: number | null;
+    ml_probability_down: number | null;
+    risk_contribution_pct: number;
+  }[];
+  missing_tickers: string[];
+  warnings: string[];
+}
+
+export interface RiskPreviewPayload {
+  allocations: { ticker: string; amount: number }[];
+  starting_cash: number;
+  horizon: RiskHorizon;
+}
+
+export interface FundamentalsResponse {
+  ticker: string;
+  fundamentals: StockFundamentals;
+}
+
 export interface CorrelationResponse {
   correlation: {
     tickers: string[];
@@ -184,6 +331,36 @@ export const api = {
     AWS_API_BASE
       ? request<Record<string, unknown>>("/model", undefined, AWS_API_BASE)
       : request<Record<string, unknown>>("/api/model"),
+
+  stockCatalog: (params?: {
+    horizon?: RiskHorizon;
+    q?: string;
+    industry?: string;
+    fundamentals?: boolean;
+  }) => {
+    const search = new URLSearchParams();
+    if (params?.horizon) search.set("horizon", params.horizon);
+    if (params?.q) search.set("q", params.q);
+    if (params?.industry) search.set("industry", params.industry);
+    if (params?.fundamentals !== undefined) {
+      search.set("fundamentals", params.fundamentals ? "1" : "0");
+    }
+    const suffix = search.toString() ? `?${search.toString()}` : "";
+    return request<StockCatalogResponse>(`/api/stocks/catalog${suffix}`);
+  },
+
+  fundamentals: (ticker: string, refresh = false) => {
+    const suffix = refresh ? "?refresh=1" : "";
+    return request<FundamentalsResponse>(
+      `/api/stocks/${encodeURIComponent(ticker)}/fundamentals${suffix}`,
+    );
+  },
+
+  previewRisk: (payload: RiskPreviewPayload) =>
+    request<PortfolioRiskPreview>("/api/portfolios/preview-risk", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   listPortfolios: (userId: string) =>
     request<{ portfolios: { id: string; name: string }[] }>(

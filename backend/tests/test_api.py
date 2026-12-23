@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from investree import storage as storage_mod
 from investree.app import create_app
 from investree.config import Settings
 from investree.db import SQLiteDB
@@ -101,6 +102,119 @@ def test_predictions_missing_and_correlation(tmp_path, seeded_storage):
     payload = corr.get_json()
     assert payload["correlation"]["tickers"] == ["AAA", "BBB"]
     assert len(payload["correlation"]["matrix"]) == 2
+
+
+def test_stock_catalog_enriched(tmp_path, seeded_storage, monkeypatch):
+    seeded_storage.put_json(
+        storage_mod.prediction_key("2026-12-08"),
+        {
+            "prediction_date": "2026-12-08",
+            "predictions": [
+                {
+                    "ticker": "AAA",
+                    "predicted_direction": "up",
+                    "probability_up": 0.61,
+                    "probability_down": 0.39,
+                    "horizon_days": 5,
+                    "as_of_date": "2026-12-08",
+                }
+            ],
+        },
+    )
+    monkeypatch.setattr(
+        "investree.market_data.bulk_load_fundamentals",
+        lambda *args, **kwargs: {"AAA": {"market_cap": 123.0, "pe_ratio": 10.0}},
+    )
+    client = _client(tmp_path, seeded_storage)
+
+    response = client.get("/api/stocks/catalog?horizon=5d")
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["horizon"] == "5d"
+    assert payload["horizon_days"] == 5
+    stocks = {stock["ticker"]: stock for stock in payload["stocks"]}
+    aaa = stocks["AAA"]
+    assert aaa["fundamentals"]["market_cap"] == 123.0
+    assert aaa["stats"]["observations"] > 0
+    assert aaa["stats"]["annualised_volatility"] is not None
+    assert aaa["prediction"]["probability_down"] == 0.39
+    assert aaa["risk"]["risk_probability"] is not None
+    assert aaa["risk"]["method"] == "hybrid"
+    assert aaa["has_history"] is True
+
+    filtered = client.get("/api/stocks/catalog?horizon=5d&q=AA").get_json()
+    assert [stock["ticker"] for stock in filtered["stocks"]] == ["AAA"]
+    assert client.get("/api/stocks/catalog?horizon=bad").status_code == 400
+
+
+def test_stock_fundamentals_endpoint(tmp_path, seeded_storage, monkeypatch):
+    monkeypatch.setattr(
+        "investree.market_data.load_fundamentals",
+        lambda *args, **kwargs: {"market_cap": 1.0, "pe_ratio": 2.0},
+    )
+    client = _client(tmp_path, seeded_storage)
+    response = client.get("/api/stocks/AAA/fundamentals?refresh=1")
+    assert response.status_code == 200
+    assert response.get_json()["ticker"] == "AAA"
+
+    monkeypatch.setattr("investree.market_data.load_fundamentals", lambda *a, **k: None)
+    assert client.get("/api/stocks/NOPE/fundamentals").status_code == 404
+
+
+def test_portfolio_preview_risk_endpoint(tmp_path, seeded_storage):
+    client = _client(tmp_path, seeded_storage)
+    response = client.post(
+        "/api/portfolios/preview-risk",
+        json={
+            "allocations": [
+                {"ticker": "AAA", "amount": 50000},
+                {"ticker": "BBB", "amount": 50000},
+            ],
+            "starting_cash": 100000,
+            "horizon": "5d",
+        },
+    )
+    assert response.status_code == 200, response.get_json()
+    payload = response.get_json()
+    assert payload["total_allocated"] == 100000
+    for key in (
+        "horizon",
+        "horizon_days",
+        "volatility",
+        "returns",
+        "loss_probability",
+        "var_95",
+        "cvar_95",
+        "diversification",
+        "concentration",
+        "holdings",
+        "warnings",
+    ):
+        assert key in payload
+    assert len(payload["holdings"]) == 2
+    assert payload["cvar_95"]["horizon_pct"] >= payload["var_95"]["horizon_pct"] >= 0
+
+    assert (
+        client.post("/api/portfolios/preview-risk", json={"allocations": []}).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/portfolios/preview-risk",
+            json={"allocations": [{"ticker": "AAA", "amount": 0}]},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/portfolios/preview-risk",
+            json={
+                "allocations": [{"ticker": "AAA", "amount": 100}],
+                "horizon": "bad",
+            },
+        ).status_code
+        == 400
+    )
 
 
 def test_optional_api_key_protects_portfolios(tmp_path, seeded_storage):

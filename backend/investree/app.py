@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import time
 from datetime import UTC, datetime
@@ -60,6 +61,7 @@ def create_app(settings: Settings | None = None, db=None, storage=None) -> Flask
     app.config["STORAGE"] = store
     app.config["DB"] = database
     app.config["QUOTES_CACHE"] = {}
+    app.config["CATALOG_CACHE"] = {}
 
     @app.before_request
     def _protect_user_data():
@@ -145,6 +147,142 @@ def create_app(settings: Settings | None = None, db=None, storage=None) -> Flask
             summary["history"] = history
 
         return summary
+
+    def _prediction_snapshot(prediction: dict | None) -> dict | None:
+        if not prediction:
+            return None
+        return {
+            "predicted_direction": prediction.get("predicted_direction"),
+            "probability_up": prediction.get("probability_up"),
+            "probability_down": prediction.get("probability_down"),
+            "horizon_days": prediction.get("horizon_days"),
+            "as_of_date": prediction.get("as_of_date"),
+        }
+
+    def _build_catalog(horizon_key: str, horizon_days: int, include_fundamentals: bool) -> dict:
+        tickers = [
+            str(ticker).strip().upper()
+            for ticker in settings.default_tickers
+            if str(ticker).strip()
+        ]
+        prediction_map: dict[str, dict] = {}
+        try:
+            latest_predictions = predict_mod.load_latest_predictions(store)
+        except Exception:
+            latest_predictions = None
+        if latest_predictions:
+            for row in latest_predictions.get("predictions", []) or []:
+                ticker = str(row.get("ticker", "")).strip().upper()
+                if ticker:
+                    prediction_map[ticker] = row
+
+        fundamentals_map: dict[str, dict] = {}
+        if include_fundamentals:
+            try:
+                fundamentals_map = market_data.bulk_load_fundamentals(
+                    store, tickers, max_workers=6, allow_fetch=True
+                )
+            except Exception:
+                fundamentals_map = {}
+
+        empty_fundamentals = {
+            "market_cap": None,
+            "pe_ratio": None,
+            "week_52_high": None,
+            "week_52_low": None,
+            "beta": None,
+            "dividend_yield": None,
+            "currency": None,
+            "fetched_at": None,
+        }
+        stock_rows = []
+        latest_dates: list[str] = []
+        for ticker in tickers:
+            meta = sectors.get_stock_meta(ticker)
+            prediction = prediction_map.get(ticker)
+            prediction_payload = _prediction_snapshot(prediction)
+            record = {
+                **meta,
+                "last_close": None,
+                "prev_close": None,
+                "day_change": None,
+                "day_change_pct": None,
+                "as_of_date": None,
+                "has_history": False,
+                "fundamentals": (
+                    fundamentals_map.get(ticker, empty_fundamentals)
+                    if include_fundamentals
+                    else None
+                ),
+                "stats": None,
+                "prediction": prediction_payload,
+                "risk": None,
+            }
+            try:
+                frame = market_data.load_raw(store, ticker)
+            except Exception:
+                frame = None
+            if frame is not None and not frame.empty:
+                try:
+                    close_col = "adj_close" if "adj_close" in frame.columns else "close"
+                    series = pd.to_numeric(frame[close_col], errors="coerce").dropna()
+                    if len(series) >= 1:
+                        latest = float(series.iloc[-1])
+                        prev = float(series.iloc[-2]) if len(series) >= 2 else latest
+                        change = latest - prev
+                        as_of = pd.Timestamp(frame.index[-1]).date().isoformat()
+                        ml_down = (
+                            prediction.get("probability_down") if prediction else None
+                        )
+                        metrics = analysis.stock_risk_metrics(
+                            frame,
+                            horizon=horizon_key,
+                            ml_probability_down=ml_down,
+                        )
+                        record.update(
+                            {
+                                "last_close": round(latest, 4),
+                                "prev_close": round(prev, 4),
+                                "day_change": round(change, 4),
+                                "day_change_pct": round(change / prev, 6) if prev else 0.0,
+                                "as_of_date": as_of,
+                                "has_history": True,
+                                "stats": {
+                                    "annualised_volatility": metrics["annualised_volatility"],
+                                    "return_1y": metrics["return_1y"],
+                                    "max_drawdown": metrics["max_drawdown"],
+                                    "sharpe_ratio": metrics["sharpe_ratio"],
+                                    "observations": metrics["observations"],
+                                },
+                                "risk": {
+                                    "risk_probability": metrics["risk_probability"],
+                                    "statistical_loss_prob": metrics["statistical_loss_prob"],
+                                    "ml_probability_down": metrics["ml_probability_down"],
+                                    "ml_weight": metrics["ml_weight"],
+                                    "empirical_loss_prob": metrics["empirical_loss_prob"],
+                                    "method": metrics["method"],
+                                    "risk_tier": metrics["risk_tier"],
+                                },
+                            }
+                        )
+                        latest_dates.append(as_of)
+                except Exception:
+                    pass
+            stock_rows.append(record)
+
+        industries = sorted(
+            {sectors.get_stock_meta(ticker)["industry"] for ticker in tickers}
+        )
+        as_of_date = (
+            max(latest_dates) if latest_dates else datetime.now(UTC).date().isoformat()
+        )
+        return {
+            "horizon": horizon_key,
+            "horizon_days": horizon_days,
+            "as_of_date": as_of_date,
+            "industries": industries,
+            "stocks": stock_rows,
+        }
 
     # ------------------------------------------------------------------
     # Health and market data
@@ -246,6 +384,59 @@ def create_app(settings: Settings | None = None, db=None, storage=None) -> Flask
             return _error(str(exc), 502)
         return jsonify({"ticker": ticker, "records": _records(frame)})
 
+    @app.get("/api/stocks/catalog")
+    def stock_catalog():
+        try:
+            horizon_key, horizon_days = analysis.resolve_horizon(request.args.get("horizon"))
+        except ValueError as exc:
+            return _error(str(exc), 400)
+        fundamentals_flag = (request.args.get("fundamentals") or "1").strip().lower()
+        include_fundamentals = fundamentals_flag not in {"0", "false", "no", "off"}
+        cache = app.config["CATALOG_CACHE"]
+        cache_key = (horizon_key, include_fundamentals)
+        cached = cache.get(cache_key)
+        if cached and time.time() - cached["time"] < 60:
+            payload = cached["payload"]
+        else:
+            payload = _build_catalog(horizon_key, horizon_days, include_fundamentals)
+            cache[cache_key] = {"time": time.time(), "payload": payload}
+
+        query = (request.args.get("q") or "").strip().lower()
+        industry = (request.args.get("industry") or "").strip()
+        stocks = payload["stocks"]
+        if query:
+            stocks = [
+                stock
+                for stock in stocks
+                if query
+                in " ".join(
+                    str(stock.get(field) or "")
+                    for field in ("ticker", "symbol", "name", "industry")
+                ).lower()
+            ]
+        if industry and industry.lower() != "all":
+            stocks = [
+                stock
+                for stock in stocks
+                if str(stock.get("industry") or "").lower() == industry.lower()
+            ]
+        return jsonify({**payload, "stocks": stocks})
+
+    @app.get("/api/stocks/<ticker>/fundamentals")
+    def stock_fundamentals(ticker: str):
+        ticker = ticker.strip().upper()
+        refresh_flag = (request.args.get("refresh") or "").strip().lower()
+        force = refresh_flag in {"1", "true", "yes", "on"}
+        try:
+            data = market_data.load_fundamentals(
+                store, ticker, max_age_hours=24, allow_fetch=True, force=force
+            )
+        except Exception:
+            data = None
+        if data is None:
+            return _error(f"Could not resolve fundamentals for {ticker}", 404)
+        return jsonify({"ticker": ticker, "fundamentals": data})
+
     # ------------------------------------------------------------------
     # Predictions and model metadata
     # ------------------------------------------------------------------
@@ -270,6 +461,90 @@ def create_app(settings: Settings | None = None, db=None, storage=None) -> Flask
     # ------------------------------------------------------------------
     # Portfolios
     # ------------------------------------------------------------------
+    @app.post("/api/portfolios/preview-risk")
+    def preview_portfolio_risk():
+        body = request.get_json(silent=True) or {}
+        allocations = body.get("allocations")
+        if not isinstance(allocations, list) or not allocations:
+            return _error("allocations must be a non-empty list")
+        valid_allocations: list[dict] = []
+        for item in allocations:
+            if not isinstance(item, dict):
+                return _error("Each allocation must be an object")
+            ticker = str(item.get("ticker") or "").strip().upper()
+            if not ticker:
+                return _error("Each allocation requires a ticker")
+            try:
+                amount = float(item.get("amount"))
+            except (TypeError, ValueError):
+                return _error("Allocation amount must be a number")
+            if not math.isfinite(amount):
+                return _error("Allocation amount must be finite")
+            if amount <= 0:
+                continue
+            valid_allocations.append({"ticker": ticker, "amount": amount})
+        if not valid_allocations:
+            return _error("At least one positive allocation is required")
+
+        try:
+            horizon_key, _ = analysis.resolve_horizon(body.get("horizon"))
+        except ValueError as exc:
+            return _error(str(exc), 400)
+
+        try:
+            starting_cash = float(body.get("starting_cash") or 0)
+        except (TypeError, ValueError):
+            return _error("starting_cash must be a number")
+        if not math.isfinite(starting_cash) or starting_cash < 0:
+            return _error("starting_cash must be non-negative")
+
+        tickers: list[str] = []
+        for item in valid_allocations:
+            if item["ticker"] not in tickers:
+                tickers.append(item["ticker"])
+
+        series_map: dict[str, pd.Series] = {}
+        for ticker in tickers:
+            try:
+                frame = market_data.load_or_download(
+                    store,
+                    ticker,
+                    period=settings.history_period,
+                    allow_download=True,
+                )
+                close_col = "adj_close" if "adj_close" in frame.columns else "close"
+                if close_col not in frame.columns:
+                    continue
+                series_map[ticker] = frame[close_col]
+            except Exception:
+                continue
+        if not series_map:
+            return _error("Could not load price history for the provided tickers", 400)
+        prices = pd.DataFrame(series_map).sort_index()
+
+        prediction_map: dict[str, dict] = {}
+        try:
+            latest_predictions = predict_mod.load_latest_predictions(store)
+        except Exception:
+            latest_predictions = None
+        if latest_predictions:
+            for row in latest_predictions.get("predictions", []) or []:
+                ticker = str(row.get("ticker", "")).strip().upper()
+                if ticker:
+                    prediction_map[ticker] = row
+
+        try:
+            preview = analysis.portfolio_risk_preview(
+                prices,
+                valid_allocations,
+                starting_cash=starting_cash,
+                horizon=horizon_key,
+                ml_predictions=prediction_map or None,
+            )
+        except ValueError as exc:
+            return _error(str(exc), 400)
+        return jsonify(preview)
+
     @app.post("/api/portfolios")
     def create_portfolio():
         body = request.get_json(silent=True) or {}

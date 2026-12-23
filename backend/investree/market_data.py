@@ -8,9 +8,12 @@ typed error instead of corrupting stored data.
 from __future__ import annotations
 
 import io
+import math
 import time
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import pandas as pd
 
@@ -251,3 +254,182 @@ def price_history(
         frame = load_or_download(storage, ticker, allow_download=allow_download)
         series[ticker] = frame[field]
     return pd.DataFrame(series).sort_index()
+
+
+# ---------------------------------------------------------------------------
+# Cached fundamentals (yfinance)
+# ---------------------------------------------------------------------------
+
+FUNDAMENTAL_FIELDS = (
+    "market_cap",
+    "pe_ratio",
+    "week_52_high",
+    "week_52_low",
+    "beta",
+    "dividend_yield",
+    "currency",
+)
+
+
+def _coerce_float(value) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return number
+
+
+def _coerce_dividend_yield(value) -> float | None:
+    number = _coerce_float(value)
+    if number is None or number < 0:
+        return None
+    # yfinance has historically returned either a decimal (0.0034) or a
+    # percentage (0.34 / 3.4) depending on the ticker/API version.
+    if number > 0.25:
+        number = number / 100.0
+    return round(number, 6)
+
+
+def fetch_fundamentals(ticker: str) -> dict:
+    """Fetch a small snapshot of yfinance fundamentals for one ticker.
+
+    Never raises: any provider/network error yields a payload with ``None``
+    fields so callers can degrade gracefully.
+    """
+    ticker = (ticker or "").strip().upper()
+    fetched_at = datetime.now(UTC).isoformat()
+    empty = {
+        "market_cap": None,
+        "pe_ratio": None,
+        "week_52_high": None,
+        "week_52_low": None,
+        "beta": None,
+        "dividend_yield": None,
+        "currency": None,
+        "fetched_at": fetched_at,
+    }
+    if not ticker:
+        return empty
+
+    try:
+        import yfinance as yf
+
+        info = yf.Ticker(ticker).info or {}
+    except Exception:
+        return empty
+    if not isinstance(info, dict):
+        return empty
+
+    pe = _coerce_float(info.get("trailingPE"))
+    if pe is None:
+        pe = _coerce_float(info.get("forwardPE"))
+
+    market_cap = _coerce_float(info.get("marketCap"))
+    week_52_high = _coerce_float(info.get("fiftyTwoWeekHigh"))
+    week_52_low = _coerce_float(info.get("fiftyTwoWeekLow"))
+    beta = _coerce_float(info.get("beta"))
+    dividend_yield = _coerce_dividend_yield(info.get("dividendYield"))
+    currency = info.get("currency")
+    currency = str(currency).strip().upper() if isinstance(currency, str) and currency.strip() else None
+
+    return {
+        "market_cap": market_cap,
+        "pe_ratio": None if pe is None else round(pe, 4),
+        "week_52_high": None if week_52_high is None else round(week_52_high, 4),
+        "week_52_low": None if week_52_low is None else round(week_52_low, 4),
+        "beta": None if beta is None else round(beta, 4),
+        "dividend_yield": dividend_yield,
+        "currency": currency,
+        "fetched_at": fetched_at,
+    }
+
+
+def _cached_fundamentals(storage: Storage, ticker: str) -> dict | None:
+    key = storage_mod.fundamentals_key(ticker)
+    if not storage.exists(key):
+        return None
+    try:
+        data = storage.get_json(key)
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _fundamentals_fresh(data: dict, max_age_hours: float) -> bool:
+    fetched_at = data.get("fetched_at")
+    if not fetched_at:
+        return False
+    try:
+        stamp = datetime.fromisoformat(str(fetched_at).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    age = (datetime.now(UTC) - stamp).total_seconds()
+    return age < float(max_age_hours) * 3600.0
+
+
+def load_fundamentals(
+    storage: Storage,
+    ticker: str,
+    max_age_hours: int = 24,
+    allow_fetch: bool = True,
+    force: bool = False,
+) -> dict | None:
+    """Load cached fundamentals, fetching and persisting them when stale."""
+    ticker = (ticker or "").strip().upper()
+    if not ticker:
+        return None
+    key = storage_mod.fundamentals_key(ticker)
+    cached = _cached_fundamentals(storage, ticker)
+    if cached is not None and not force and _fundamentals_fresh(cached, max_age_hours):
+        return cached
+    if not allow_fetch:
+        return cached
+
+    fetched = fetch_fundamentals(ticker)
+    has_data = any(fetched.get(field) is not None for field in FUNDAMENTAL_FIELDS)
+    if has_data:
+        try:
+            storage.put_json(key, fetched)
+        except Exception:
+            pass
+        return fetched
+    return cached
+
+
+def bulk_load_fundamentals(
+    storage: Storage,
+    tickers: list[str],
+    max_workers: int = 6,
+    allow_fetch: bool = True,
+) -> dict[str, dict]:
+    """Thread-pooled fundamentals loader keyed by ticker (missing omitted)."""
+    unique: list[str] = []
+    for ticker in tickers:
+        normalised = (ticker or "").strip().upper()
+        if normalised and normalised not in unique:
+            unique.append(normalised)
+    if not unique:
+        return {}
+
+    results: dict[str, dict] = {}
+    workers = max(1, min(max_workers, len(unique)))
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = {
+            executor.submit(load_fundamentals, storage, ticker, 24, allow_fetch): ticker
+            for ticker in unique
+        }
+        for future in as_completed(futures):
+            ticker = futures[future]
+            try:
+                payload = future.result()
+            except Exception:
+                payload = None
+            if payload is not None:
+                results[ticker] = payload
+    return results

@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from investree import market_data
+from investree import storage as storage_mod
 
 
 def _raw_yfinance_frame(periods: int = 30) -> pd.DataFrame:
@@ -64,3 +65,45 @@ def test_price_history_alignment(seeded_storage):
     history = market_data.price_history(seeded_storage, ["AAA", "BBB"])
     assert list(history.columns) == ["AAA", "BBB"]
     assert not history.empty
+
+
+def test_fundamentals_fetch_cache_and_coercion(monkeypatch, storage):
+    calls = {"count": 0}
+
+    class FakeTicker:
+        def __init__(self, ticker):
+            calls["count"] += 1
+            self.info = {
+                "marketCap": 19920000000000,
+                "trailingPE": 28.4,
+                "fiftyTwoWeekHigh": 3217.6,
+                "fiftyTwoWeekLow": 2450.0,
+                "beta": 1.08,
+                "dividendYield": 0.34,
+                "currency": "INR",
+            }
+
+    monkeypatch.setattr("yfinance.Ticker", FakeTicker)
+    first = market_data.load_fundamentals(storage, "RELIANCE.NS")
+    assert first is not None
+    assert first["market_cap"] == pytest.approx(19920000000000)
+    assert first["pe_ratio"] == pytest.approx(28.4)
+    assert first["dividend_yield"] == pytest.approx(0.0034)
+    assert first["currency"] == "INR"
+    assert storage.exists(storage_mod.fundamentals_key("RELIANCE.NS"))
+    assert calls["count"] == 1
+
+    cached = market_data.load_fundamentals(storage, "RELIANCE.NS")
+    assert cached is not None
+    assert calls["count"] == 1
+
+
+def test_fundamentals_provider_failure_degrades(monkeypatch, storage):
+    def _boom(_ticker):
+        raise RuntimeError("rate limited")
+
+    monkeypatch.setattr("yfinance.Ticker", _boom)
+    assert market_data.load_fundamentals(storage, "FAIL.NS") is None
+    payload = market_data.fetch_fundamentals("FAIL.NS")
+    assert payload["market_cap"] is None
+    assert payload["fetched_at"]

@@ -180,6 +180,10 @@ def latest_prediction_prefix() -> str:
     return f"{PROCESSED}/predictions/"
 
 
+def fundamentals_key(ticker: str) -> str:
+    return f"{METADATA}/fundamentals/ticker={ticker}/info.json"
+
+
 def dataset_metadata_key(dataset: str) -> str:
     """Manifest describing a dataset (``raw`` or ``processed``)."""
     return f"{METADATA}/datasets/{dataset}.json"

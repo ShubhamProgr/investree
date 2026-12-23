@@ -121,6 +121,15 @@ def run_refresh(
     started = datetime.now(UTC).isoformat()
 
     market = market_data.refresh_tickers(storage, tickers, period=settings.history_period)
+    fundamentals_result: dict = {"count": 0, "error": None}
+    try:
+        stored_tickers = [row["ticker"] for row in market["stored"]]
+        fundamentals_lookup = market_data.bulk_load_fundamentals(
+            storage, stored_tickers, allow_fetch=True
+        )
+        fundamentals_result = {"count": len(fundamentals_lookup), "error": None}
+    except Exception as exc:
+        fundamentals_result = {"count": 0, "error": str(exc)}
     processed = _write_processed(storage, [row["ticker"] for row in market["stored"]])
     analysis_result = _write_analysis(storage, [row["ticker"] for row in market["stored"]])
     dataset_metadata = _write_dataset_metadata(storage, settings, market, processed, analysis_result)
@@ -151,6 +160,7 @@ def run_refresh(
         "finished_at": datetime.now(UTC).isoformat(),
         "tickers": tickers,
         "market": market,
+        "fundamentals": fundamentals_result,
         "processed": processed,
         "analysis": analysis_result,
         "metadata": dataset_metadata,
